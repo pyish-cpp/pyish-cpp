@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unicode/locid.h>
+#include <unicode/ucasemap.h>
 #include <unicode/uchar.h>
 #include <unicode/unistr.h>
 
@@ -78,6 +79,66 @@ inline std::string encode_range(const detail::code_point_view& cps, std::size_t 
     for (std::size_t i = start; i < end; ++i) {
         append_utf8(cps[i], out);
     }
+    return out;
+}
+
+// The byte offset n code points after byte pos, in well-formed UTF-8.
+inline std::size_t advance_utf8(std::string_view s, std::size_t pos, std::size_t n) {
+    for (; n > 0 && pos < s.size(); --n) {
+        const unsigned char c = static_cast<unsigned char>(s[pos]);
+        pos += c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    }
+    return pos;
+}
+
+// Whether the code point at byte i of well-formed UTF-8 is whitespace; sets len to its size.
+inline bool space_at(std::string_view s, std::size_t i, std::size_t& len) {
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data()) + i;
+    if (p[0] < 0x80) {
+        len = 1;
+        return is_ascii_space(p[0]);
+    }
+    code_point cp;
+    if (p[0] < 0xE0) {
+        len = 2; cp = ((p[0] & 0x1Fu) << 6) | (p[1] & 0x3Fu);
+    } else if (p[0] < 0xF0) {
+        len = 3; cp = ((p[0] & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+    } else {
+        len = 4; cp = ((p[0] & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) | ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+    }
+    return u_isspace(static_cast<UChar32>(cp));
+}
+
+using utf8_case_function = int32_t (*)(const UCaseMap*, char*, int32_t, const char*, int32_t, UErrorCode*);
+
+// Full case mapping of well-formed UTF-8 with the root locale, without converting to UTF-16.
+inline std::string map_case_utf8(const std::string& text, utf8_case_function map) {
+    struct case_map {
+        UCaseMap* map = nullptr;
+        case_map() {
+            UErrorCode status = U_ZERO_ERROR;
+            map = ucasemap_open("", 0, &status);
+            if (U_FAILURE(status)) map = nullptr;
+        }
+        ~case_map() { ucasemap_close(map); }
+    };
+    static thread_local case_map root;
+    if (root.map == nullptr) {
+        throw UnicodeError("could not open the ICU case map");
+    }
+    std::string out(text.size() + text.size() / 2 + 8, '\0');
+    UErrorCode status = U_ZERO_ERROR;
+    int32_t n = map(root.map, out.data(), static_cast<int32_t>(out.size()),
+        text.data(), static_cast<int32_t>(text.size()), &status);
+    if (status == U_BUFFER_OVERFLOW_ERROR) {
+        out.resize(static_cast<std::size_t>(n));
+        status = U_ZERO_ERROR;
+        n = map(root.map, out.data(), n, text.data(), static_cast<int32_t>(text.size()), &status);
+    }
+    if (U_FAILURE(status)) {
+        throw UnicodeError("case mapping failed");
+    }
+    out.resize(static_cast<std::size_t>(n));
     return out;
 }
 
@@ -353,6 +414,13 @@ inline bool str::operator<(const str& other) const {
 }
 
 // ===== Substring & Slicing =====
+inline str str::byte_range(std::size_t start, std::size_t end) const {
+    if (index_.known_ascii()) {
+        return from_ascii(utf8_data_.substr(start, end - start));
+    }
+    return str(utf8_data_.substr(start, end - start));
+}
+
 inline str str::substring(std::size_t start, std::size_t end) const {
     const auto cps = code_points();
     if (start > cps.size()) start = cps.size();
@@ -360,6 +428,10 @@ inline str str::substring(std::size_t start, std::size_t end) const {
     if (start >= end) return str();
     if (is_ascii()) {
         return from_ascii(utf8_data_.substr(start, end - start));
+    }
+    if (is_well_formed()) {
+        const std::size_t first = advance_utf8(utf8_data_, 0, start);
+        return byte_range(first, advance_utf8(utf8_data_, first, end - start));
     }
     return str(encode_range(cps, start, end));
 }
@@ -435,6 +507,9 @@ inline str str::upper() const {
         }
         return from_ascii(std::move(result));
     }
+    if (is_well_formed()) {
+        return str(map_case_utf8(utf8_data_, ucasemap_utf8ToUpper));
+    }
     icu::UnicodeString us = icu::UnicodeString::fromUTF8(utf8_data_);
     us.toUpper(icu::Locale::getRoot());
     std::string result;
@@ -450,6 +525,9 @@ inline str str::lower() const {
         }
         return from_ascii(std::move(result));
     }
+    if (is_well_formed()) {
+        return str(map_case_utf8(utf8_data_, ucasemap_utf8ToLower));
+    }
     icu::UnicodeString us = icu::UnicodeString::fromUTF8(utf8_data_);
     us.toLower(icu::Locale::getRoot());
     std::string result;
@@ -460,6 +538,12 @@ inline str str::lower() const {
 inline str str::casefold() const {
     if (is_ascii()) {
         return lower();
+    }
+    if (is_well_formed()) {
+        return str(map_case_utf8(utf8_data_, [](const UCaseMap* map, char* dest, int32_t capacity,
+            const char* src, int32_t length, UErrorCode* status) {
+            return ucasemap_utf8FoldCase(map, dest, capacity, src, length, status);
+        }));
     }
     icu::UnicodeString us = icu::UnicodeString::fromUTF8(utf8_data_);
     us.foldCase();
@@ -599,10 +683,14 @@ inline str str::replace(const str& old_sub, const str& new_sub, std::size_t max_
     std::string result;
     std::size_t repl_count = 0;
 
-    if (is_ascii()) {
+    // Bytes suffice for ASCII text, and for any well-formed text unless old_sub is empty
+    // (then new_sub goes between code points, not bytes).
+    const bool ascii = is_ascii();
+    if (ascii || (!old_sub.utf8_data_.empty() && is_well_formed() && old_sub.is_well_formed())) {
         const std::string& text = utf8_data_;
         const std::string& old_bytes = old_sub.utf8_data_;
         const std::string& new_bytes = new_sub.utf8_data_;
+        result.reserve(new_bytes.size() > old_bytes.size() ? text.size() + text.size() / 2 : text.size());
         if (old_bytes.empty()) {
             // Python inserts new_sub before every character and at the end.
             for (std::size_t i = 0; i <= text.size(); ++i) {
@@ -624,7 +712,7 @@ inline str str::replace(const str& old_sub, const str& new_sub, std::size_t max_
             }
             result.append(text, from, std::string::npos);
         }
-        if (repl_count == 0 || new_sub.is_ascii()) {
+        if (ascii && (repl_count == 0 || new_sub.is_ascii())) {
             return from_ascii(std::move(result));
         }
         return str(std::move(result));
@@ -718,9 +806,44 @@ inline str str::format_map(const std::unordered_map<std::string, T>& mapping) co
 
 // ===== Split/Join =====
 inline std::vector<str> str::split(const str& sep, std::size_t maxsplit) const {
-    const auto main_cps = code_points();
     std::vector<str> result;
 
+    if (sep.utf8_data_.empty() && is_well_formed()) {
+        const std::string_view text(utf8_data_);
+        std::size_t i = 0;
+        std::size_t len = 0;
+        std::size_t splits = 0;
+        while (i < text.size()) {
+            while (i < text.size() && space_at(text, i, len)) i += len;
+            if (i >= text.size()) break;
+
+            const std::size_t start = i;
+            if (maxsplit != npos && splits == maxsplit) {
+                result.push_back(byte_range(start, text.size()));
+                return result;
+            }
+
+            while (i < text.size() && !space_at(text, i, len)) i += len;
+            result.push_back(byte_range(start, i));
+            ++splits;
+        }
+        return result;
+    }
+
+    if (!sep.utf8_data_.empty() && is_well_formed() && sep.is_well_formed()) {
+        const std::string& text = utf8_data_;
+        std::size_t start = 0;
+        for (std::size_t splits = 0; maxsplit == npos || splits < maxsplit; ++splits) {
+            const std::size_t pos = text.find(sep.utf8_data_, start);
+            if (pos == std::string::npos) break;
+            result.push_back(byte_range(start, pos));
+            start = pos + sep.utf8_data_.size();
+        }
+        result.push_back(byte_range(start, text.size()));
+        return result;
+    }
+
+    const auto main_cps = code_points();
     if (sep.utf8_data_.empty()) {
         std::size_t i = 0;
         std::size_t splits = 0;
@@ -787,6 +910,20 @@ inline std::vector<str> str::rsplit(const str& sep, std::size_t maxsplit) const 
             reversed_parts.push_back(substring(0, right));
         }
 
+        std::reverse(reversed_parts.begin(), reversed_parts.end());
+        return reversed_parts;
+    }
+
+    if (is_well_formed() && sep.is_well_formed()) {
+        const std::string& text = utf8_data_;
+        std::size_t end = text.size();
+        for (std::size_t splits = 0; splits < maxsplit && end >= sep.utf8_data_.size(); ++splits) {
+            const std::size_t pos = text.rfind(sep.utf8_data_, end - sep.utf8_data_.size());
+            if (pos == std::string::npos) break;
+            reversed_parts.push_back(byte_range(pos + sep.utf8_data_.size(), end));
+            end = pos;
+        }
+        reversed_parts.push_back(byte_range(0, end));
         std::reverse(reversed_parts.begin(), reversed_parts.end());
         return reversed_parts;
     }

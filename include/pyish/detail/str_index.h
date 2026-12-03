@@ -196,6 +196,13 @@ public:
         return word_ == ascii_tag;
     }
 
+    // Whether the bytes are well-formed UTF-8. Then a byte-level match of one well-formed
+    // string in another falls on code point boundaries, so such work can copy byte ranges.
+    [[nodiscard]] bool is_well_formed(std::string_view utf8) const {
+        ensure(utf8);
+        return word_ == ascii_tag || reinterpret_cast<const table*>(word_)->well_formed;
+    }
+
     [[nodiscard]] code_point_view view(std::string_view utf8) const {
         ensure(utf8);
         if (word_ == ascii_tag) {
@@ -210,6 +217,7 @@ private:
     struct table {
         std::size_t size;
         std::uint8_t width;
+        bool well_formed;
     };
     static_assert(sizeof(table) % alignof(char32_t) == 0);
 
@@ -218,7 +226,7 @@ private:
     template<typename Unit>
     static table* make_table(std::string_view utf8, std::size_t count) {
         void* block = ::operator new(sizeof(table) + count * sizeof(Unit));
-        table* t = ::new (block) table{count, static_cast<std::uint8_t>(sizeof(Unit))};
+        table* t = ::new (block) table{count, static_cast<std::uint8_t>(sizeof(Unit)), true};
         Unit* out = reinterpret_cast<Unit*>(t + 1);
         decode_utf8(utf8, [&](std::uint32_t cp) { *out++ = static_cast<Unit>(cp); });
         return t;
@@ -232,13 +240,21 @@ private:
         }
         std::size_t count = 0;
         std::uint32_t max_cp = 0;
-        decode_utf8(utf8, [&](std::uint32_t cp) {
-            ++count;
-            max_cp = cp > max_cp ? cp : max_cp;
-        });
+        bool well_formed = true;
+        decode_utf8_with(utf8,
+            [&](std::uint32_t cp) {
+                ++count;
+                max_cp = cp > max_cp ? cp : max_cp;
+            },
+            [&](std::size_t) {
+                ++count;
+                max_cp = max_cp > 0xFFFD ? max_cp : 0xFFFD;
+                well_formed = false;
+            });
         table* t = max_cp <= 0xFF ? make_table<std::uint8_t>(utf8, count)
             : max_cp <= 0xFFFF ? make_table<char16_t>(utf8, count)
             : make_table<char32_t>(utf8, count);
+        t->well_formed = well_formed;
         word_ = reinterpret_cast<std::uintptr_t>(t);
     }
 

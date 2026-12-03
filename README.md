@@ -121,7 +121,7 @@ cd build
 ctest --output-on-failure
 ```
 
-`build/tests/benchmarks/str_benchmarks` times common `str` operations, and `build/modules/json/benchmarks/json_benchmarks` the json module.
+`build/tests/benchmarks/str_benchmarks` times common `str` operations (`tests/benchmarks/python_str.py` times the same in CPython), and `build/modules/json/benchmarks/json_benchmarks` the json module.
 
 The differential tests in `tests/differential` run `Int` arithmetic and `str` methods on many inputs and compare every result with CPython. `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 

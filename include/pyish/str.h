@@ -156,6 +156,9 @@ private:
 
     detail::code_point_view code_points() const { return index_.view(utf8_data_); }
     bool is_ascii() const { return index_.is_ascii(utf8_data_); }
+    bool is_well_formed() const { return index_.is_well_formed(utf8_data_); }
+    // A str from a byte range of this one (well-formed, so the range is too); ASCII if this is.
+    str byte_range(std::size_t start, std::size_t end) const;
     // A str from bytes the caller knows are ASCII.
     static str from_ascii(std::string bytes);
 };

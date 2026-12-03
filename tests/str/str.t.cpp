@@ -309,6 +309,18 @@ TEST(StrTest, IllFormedUtf8ReadsAsReplacementCharacters) {
     EXPECT_EQ(surrogate.length(), 3u);
 
     EXPECT_EQ(str(std::vector<code_point>{'a', 0xD800, 'b'}).utf8(), "a\uFFFDb");
+
+    // Ill-formed text takes the code point paths, so results read the bad bytes as U+FFFD,
+    // while well-formed non-ASCII text is split and replaced as bytes.
+    const str bad(std::string("x\xFF y,\xC3\xA9", 7));
+    const auto words = bad.split();
+    ASSERT_EQ(words.size(), 2u);
+    EXPECT_EQ(words[0].utf8(), "x\uFFFD");
+    EXPECT_EQ(bad.split(str(",")).at(1).utf8(), "\u00e9");
+    EXPECT_EQ(bad.replace(str("y"), str("Y")).utf8(), "x\uFFFD Y,\u00e9");
+    EXPECT_EQ(bad.upper().utf8(), "X\uFFFD Y,\u00c9");
+    EXPECT_EQ(str("caf\u00e9 \u00e9t\u00e9").split().at(1).utf8(), "\u00e9t\u00e9");
+    EXPECT_EQ(str("\u00e9\u00e9\u00e9").rsplit(str("\u00e9"), 1).at(0).utf8(), "\u00e9\u00e9");
     EXPECT_THROW(str(std::vector<code_point>{0x110000}), UnicodeError);
 }
 
