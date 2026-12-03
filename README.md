@@ -34,6 +34,8 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 
 `str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`).
 
+Character properties and case mappings (`isalpha`, `upper`, `casefold`, `title`, ...) come from Unicode 16.0 tables built with CPython's rules, so they match Python 3.14 on every code point. The tables are compiled into the `pyish` shared library rather than a header, so they cost nothing per compiled file. `scripts/gen_unicode_tables.py` regenerates `src/unicode_tables.cpp` for another Unicode version.
+
 Some Python features are intentionally incomplete or still represented as `Unsupported`. This is expected: the project is being built around the pieces that are most useful for real library work.
 
 ## Example
@@ -104,8 +106,7 @@ Requirements:
 
 - CMake 3.20+
 - A C++20 compiler
-- ICU (`uc` and `i18n`)
-- Python 3, optional: enables the differential tests
+- Python 3, optional: enables the differential tests (the per-code-point Unicode test needs a Python with the same Unicode version as the tables, e.g. 3.14 for 16.0; with another it is skipped)
 
 Build (defaults to a Release build):
 

@@ -14,17 +14,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Enable testing
 enable_testing()
 
-# 🔍 Ensure Homebrew ICU is found on macOS
-if(APPLE AND EXISTS "/opt/homebrew/opt/icu4c")
-    list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/icu4c")
-endif()
-
-# 🔧 ICU: Use modern imported target (uc only needed)
-find_package(ICU REQUIRED COMPONENTS uc)
-
-message(STATUS "ICU found: ${ICU_VERSION}")
-message(STATUS "ICU includes: ${ICU_INCLUDE_DIRS}")
-
 # 🔁 Fetch GoogleTest (cross-platform, no setup needed)
 include(FetchContent)
 FetchContent_Declare(

@@ -20,6 +20,13 @@ def bench(label, text):
         ("replace", 100000, lambda: s.replace("e", "E")),
         ("upper", 100000, lambda: s.upper()),
         ("lower", 100000, lambda: s.lower()),
+        ("casefold", 100000, lambda: s.casefold()),
+        ("title", 100000, lambda: s.title()),
+        ("capitalize", 100000, lambda: s.capitalize()),
+        ("swapcase", 100000, lambda: s.swapcase()),
+        ("isupper", 200000, lambda: s.isupper()),
+        ("isspace", 200000, lambda: s.isspace()),
+        ("isidentifier", 200000, lambda: s.isidentifier()),
         ("slice [5:40]", 100000, lambda: s[5:40]),
         ("split + strip + upper", 50000, lambda: sum(len(w.strip().upper()) for w in s.split())),
     ]

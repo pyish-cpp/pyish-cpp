@@ -35,5 +35,3 @@ namespace pyish {
 
 // ——— Convenience includes ———
 // (Optional: add if you need ICU types directly)
-// #include <unicode/uchar.h>
-// #include <unicode/unistr.h>

@@ -51,6 +51,13 @@ void bench(const char* label, const std::string& text) {
     run("replace", 100000, [&] { return s.replace(str("e"), str("E")).utf8_ref().size(); });
     run("upper", 100000, [&] { return s.upper().utf8_ref().size(); });
     run("lower", 100000, [&] { return s.lower().utf8_ref().size(); });
+    run("casefold", 100000, [&] { return s.casefold().utf8_ref().size(); });
+    run("title", 100000, [&] { return s.title().utf8_ref().size(); });
+    run("capitalize", 100000, [&] { return s.capitalize().utf8_ref().size(); });
+    run("swapcase", 100000, [&] { return s.swapcase().utf8_ref().size(); });
+    run("isupper", 200000, [&] { return static_cast<std::size_t>(s.isupper()); });
+    run("isspace", 200000, [&] { return static_cast<std::size_t>(s.isspace()); });
+    run("isidentifier", 200000, [&] { return static_cast<std::size_t>(s.isidentifier()); });
     run("slice [5:40]", 100000, [&] { return s.slice(5, 40).utf8_ref().size(); });
     run("split + strip + upper", 50000, [&] {
         std::size_t n = 0;

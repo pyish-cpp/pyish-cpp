@@ -160,6 +160,8 @@ private:
     bool is_well_formed() const { return index_.is_well_formed(utf8_data_); }
     // A str from a byte range of this one (well-formed, so the range is too); ASCII if this is.
     str byte_range(std::size_t start, std::size_t end) const;
+    // This str with a whole-string case mapping from detail/unicode.h applied.
+    str map_case(std::string (*mapping)(std::string_view)) const;
     // A str from bytes the caller knows are ASCII.
     static str from_ascii(std::string bytes);
 };
