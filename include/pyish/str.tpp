@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
+#include <unicode/locid.h>
 #include <unicode/uchar.h>
 #include <unicode/unistr.h>
 
@@ -39,6 +40,94 @@ inline bool is_identifier_start(code_point cp) {
 
 inline bool is_identifier_continue(code_point cp) {
     return cp == '_' || u_hasBinaryProperty(cp, UCHAR_XID_CONTINUE);
+}
+
+// Case predicates as Python defines them: the Uppercase and Lowercase properties (which
+// include e.g. Roman numerals and U+00AA), and the Lt category for titlecase.
+inline bool py_isupper(code_point cp) { return u_isUUppercase(static_cast<UChar32>(cp)); }
+inline bool py_islower(code_point cp) { return u_isULowercase(static_cast<UChar32>(cp)); }
+inline bool py_istitle(code_point cp) { return u_istitle(static_cast<UChar32>(cp)); }
+inline bool py_iscased(code_point cp) { return u_hasBinaryProperty(static_cast<UChar32>(cp), UCHAR_CASED); }
+inline bool py_iscase_ignorable(code_point cp) {
+    return u_hasBinaryProperty(static_cast<UChar32>(cp), UCHAR_CASE_IGNORABLE);
+}
+
+// Python's definition: everything except the Other (C*) and Separator (Z*) categories, but
+// the ASCII space is printable.
+inline bool is_printable(code_point cp) {
+    if (cp == ' ') return true;
+    switch (u_charType(static_cast<UChar32>(cp))) {
+    case U_CONTROL_CHAR: case U_FORMAT_CHAR: case U_SURROGATE: case U_PRIVATE_USE_CHAR:
+    case U_UNASSIGNED: case U_SPACE_SEPARATOR: case U_LINE_SEPARATOR: case U_PARAGRAPH_SEPARATOR:
+        return false;
+    default:
+        return true;
+    }
+}
+
+inline void append_utf8(code_point cp, std::string& out) {
+    if (cp < 0x80) {
+        out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+enum class case_mapping { upper, lower, title };
+
+// Appends the full (possibly multi-code-point) case mapping of one code point, without
+// context: ß -> SS, ﬁ -> Fi, İ -> i̇.
+inline void append_case_mapping(code_point cp, case_mapping mapping, std::vector<code_point>& out) {
+    if (cp < 0x80) {
+        if (mapping == case_mapping::lower) {
+            out.push_back(cp >= 'A' && cp <= 'Z' ? cp + 32 : cp);
+        } else {
+            out.push_back(cp >= 'a' && cp <= 'z' ? cp - 32 : cp);
+        }
+        return;
+    }
+    icu::UnicodeString us(static_cast<UChar32>(cp));
+    const icu::Locale& root = icu::Locale::getRoot();
+    switch (mapping) {
+    case case_mapping::upper: us.toUpper(root); break;
+    case case_mapping::lower: us.toLower(root); break;
+    case case_mapping::title:
+        us.toTitle(nullptr, root, U_TITLECASE_NO_LOWERCASE | U_TITLECASE_NO_BREAK_ADJUSTMENT);
+        break;
+    }
+    for (int32_t i = 0; i < us.length();) {
+        const UChar32 mapped = us.char32At(i);
+        out.push_back(static_cast<code_point>(mapped));
+        i += U16_LENGTH(mapped);
+    }
+}
+
+// Python's lowercasing of cps[i]: capital sigma becomes final sigma (U+03C2) when it ends a
+// word, i.e. it follows a cased letter and no cased letter follows, skipping case-ignorables.
+inline void append_lower_at(const std::vector<code_point>& cps, std::size_t i, std::vector<code_point>& out) {
+    if (cps[i] != 0x3A3) {
+        append_case_mapping(cps[i], case_mapping::lower, out);
+        return;
+    }
+    std::size_t j = i;
+    while (j > 0 && py_iscase_ignorable(cps[j - 1])) --j;
+    bool final_sigma = j > 0 && py_iscased(cps[j - 1]);
+    if (final_sigma) {
+        std::size_t k = i + 1;
+        while (k < cps.size() && py_iscase_ignorable(cps[k])) ++k;
+        final_sigma = k == cps.size() || !py_iscased(cps[k]);
+    }
+    out.push_back(final_sigma ? 0x3C2 : 0x3C3);
 }
 
 inline bool is_decimal_digits(const std::string& text) {
@@ -341,68 +430,45 @@ inline str str::capitalize() const {
     const auto& cps = get_code_points();
     if (cps.empty()) return str("");
 
-    std::vector<code_point> result = cps;
-
-    // Lowercase all except first
-    for (size_t i = 1; i < result.size(); ++i) {
-        UChar32 u32 = static_cast<UChar32>(result[i]);
-        icu::UnicodeString us = icu::UnicodeString::fromUTF32(&u32, 1);
-        us.toLower();
-        UErrorCode status = U_ZERO_ERROR;
-        us.toUTF32(&u32, 1, status);
-        if (U_FAILURE(status)) {
-            throw UnicodeError("Failed to convert to UTF-32 in capitalize");
-        }
-        result[i] = static_cast<code_point>(u32);
+    std::vector<code_point> result;
+    result.reserve(cps.size());
+    append_case_mapping(cps[0], case_mapping::title, result);
+    for (std::size_t i = 1; i < cps.size(); ++i) {
+        append_lower_at(cps, i, result);
     }
-
-    // Uppercase first char
-    if (!cps.empty()) {
-        UChar32 u32 = static_cast<UChar32>(cps[0]);
-        icu::UnicodeString us = icu::UnicodeString::fromUTF32(&u32, 1);
-        us.toTitle(nullptr);
-        UErrorCode status = U_ZERO_ERROR;
-        us.toUTF32(&u32, 1, status);
-        if (U_FAILURE(status)) {
-            throw UnicodeError("Failed to convert to UTF-32 in capitalize");
-        }
-        result[0] = static_cast<code_point>(u32);
-    }
-
     return str(result);
 }
 
+// Python's rule, not Unicode word boundaries: a cased character that follows a cased
+// character is lowercased, any other is titlecased (so "3rd" -> "3Rd", "they're" -> "They'Re").
 inline str str::title() const {
-    icu::UnicodeString us = icu::UnicodeString::fromUTF8(utf8_data_);
-    us.toTitle(nullptr);
-    std::string result;
-    us.toUTF8String(result);
+    const auto& cps = get_code_points();
+    std::vector<code_point> result;
+    result.reserve(cps.size());
+    bool previous_is_cased = false;
+    for (std::size_t i = 0; i < cps.size(); ++i) {
+        if (previous_is_cased) {
+            append_lower_at(cps, i, result);
+        } else {
+            append_case_mapping(cps[i], case_mapping::title, result);
+        }
+        previous_is_cased = py_iscased(cps[i]);
+    }
     return str(result);
 }
 
 inline str str::swapcase() const {
     const auto& cps = get_code_points();
     std::vector<code_point> result;
-    for (code_point cp : cps) {
-        UChar32 u32 = static_cast<UChar32>(cp);
-        if (u_islower(cp)) {
-            icu::UnicodeString us = icu::UnicodeString::fromUTF32(&u32, 1);
-            us.toUpper();
-            UErrorCode status = U_ZERO_ERROR;
-            us.toUTF32(&u32, 1, status);
-            if (U_FAILURE(status)) {
-                throw UnicodeError("Failed to convert to UTF-32 in swapcase");
-            }
-        } else if (u_isupper(cp)) {
-            icu::UnicodeString us = icu::UnicodeString::fromUTF32(&u32, 1);
-            us.toLower();
-            UErrorCode status = U_ZERO_ERROR;
-            us.toUTF32(&u32, 1, status);
-            if (U_FAILURE(status)) {
-                throw UnicodeError("Failed to convert to UTF-32 in swapcase");
-            }
+    result.reserve(cps.size());
+    for (std::size_t i = 0; i < cps.size(); ++i) {
+        if (py_isupper(cps[i])) {
+            append_lower_at(cps, i, result);
+        } else if (py_islower(cps[i])) {
+            append_case_mapping(cps[i], case_mapping::upper, result);
+        } else {
+            result.push_back(cps[i]);
         }
-        result.push_back(static_cast<code_point>(u32));
     }
     return str(result);
 }
@@ -412,8 +478,7 @@ inline std::size_t str::find(const str& sub, std::size_t start, std::size_t end)
     const auto& main_cps = get_code_points();
     const auto& sub_cps = sub.get_code_points();
 
-    if (end == npos) end = main_cps.size();
-    if (start > main_cps.size()) start = main_cps.size();
+    // As in Python, only end is clamped: a start past the end finds nothing, not even "".
     if (end > main_cps.size()) end = main_cps.size();
     if (start > end) return npos;
 
@@ -437,8 +502,7 @@ inline std::size_t str::rfind(const str& sub, std::size_t start, std::size_t end
     const auto& main_cps = get_code_points();
     const auto& sub_cps = sub.get_code_points();
 
-    if (end == npos) end = main_cps.size();
-    if (start > main_cps.size()) start = main_cps.size();
+    // As in Python, only end is clamped: a start past the end finds nothing, not even "".
     if (end > main_cps.size()) end = main_cps.size();
     if (start > end) return npos;
 
@@ -681,11 +745,7 @@ inline std::vector<str> str::rsplit(const str& sep, std::size_t maxsplit) const 
         }
 
         if (right > 0) {
-            std::size_t left = 0;
-            while (left < right && u_isspace(main_cps[left])) {
-                ++left;
-            }
-            reversed_parts.push_back(substring(left, right));
+            reversed_parts.push_back(substring(0, right));
         }
 
         std::reverse(reversed_parts.begin(), reversed_parts.end());
@@ -800,9 +860,10 @@ inline str str::center(std::size_t width, code_point fillchar) const {
     if (fillchar == 0 || fillchar > 0x10FFFF) throw UnicodeError("Invalid fill character");
     if (length() >= width) return *this;
 
-    std::size_t pad = width - length();
-    std::size_t left = pad / 2;
-    std::size_t right = pad - left;
+    // Python's rule: an odd pad puts the extra fill on the left when width is odd.
+    const std::size_t pad = width - length();
+    const std::size_t left = pad / 2 + (pad & width & 1);
+    const std::size_t right = pad - left;
 
     std::vector<code_point> result(left, fillchar);
     const auto& cps = get_code_points();
@@ -866,8 +927,11 @@ inline bool str::isalpha() const {
 inline bool str::isalnum() const {
     const auto& cps = get_code_points();
     if (cps.empty()) return false;
+    // Python: each character is alphabetic or has a numeric value (decimal, digit or numeric).
     for (code_point cp : cps) {
-        if (!u_isalnum(cp)) return false;
+        const int8_t cat = u_charType(cp);
+        const bool alpha = cat >= U_UPPERCASE_LETTER && cat <= U_OTHER_LETTER;
+        if (!alpha && u_getNumericValue(cp) == U_NO_NUMERIC_VALUE) return false;
     }
     return true;
 }
@@ -876,7 +940,8 @@ inline bool str::isdigit() const {
     const auto& cps = get_code_points();
     if (cps.empty()) return false;
     for (code_point cp : cps) {
-        if (!u_isdigit(cp)) return false;
+        const int32_t type = u_getIntPropertyValue(cp, UCHAR_NUMERIC_TYPE);
+        if (type != U_NT_DECIMAL && type != U_NT_DIGIT) return false;
     }
     return true;
 }
@@ -912,8 +977,8 @@ inline bool str::islower() const {
     if (cps.empty()) return false;
     bool has_cased = false;
     for (code_point cp : cps) {
-        if (u_isupper(cp) || u_istitle(cp)) return false;
-        if (u_islower(cp)) has_cased = true;
+        if (py_isupper(cp) || py_istitle(cp)) return false;
+        if (py_islower(cp)) has_cased = true;
     }
     return has_cased;
 }
@@ -923,42 +988,29 @@ inline bool str::isupper() const {
     if (cps.empty()) return false;
     bool has_cased = false;
     for (code_point cp : cps) {
-        if (u_islower(cp) || u_istitle(cp)) return false;
-        if (u_isupper(cp)) has_cased = true;
+        if (py_islower(cp) || py_istitle(cp)) return false;
+        if (py_isupper(cp)) has_cased = true;
     }
     return has_cased;
 }
 
 inline bool str::istitle() const {
-    const auto& cps = get_code_points();
-    if (cps.empty()) {
-        return false;
-    }
-
-    bool has_cased = false;
-    bool next_cased_should_be_title = true;
-    for (code_point cp : cps) {
-        const bool is_upper = u_isupper(cp) || u_istitle(cp);
-        const bool is_lower = u_islower(cp);
-        const bool is_cased = is_upper || is_lower;
-
-        if (!is_cased) {
-            next_cased_should_be_title = true;
-            continue;
-        }
-
-        has_cased = true;
-        if (next_cased_should_be_title) {
-            if (!is_upper) {
-                return false;
-            }
-            next_cased_should_be_title = false;
-        } else if (!is_lower) {
-            return false;
+    // Python: uppercase/titlecase only after an uncased character, lowercase only after a
+    // cased one, and at least one cased character.
+    bool cased = false;
+    bool previous_is_cased = false;
+    for (code_point cp : get_code_points()) {
+        if (py_isupper(cp) || py_istitle(cp)) {
+            if (previous_is_cased) return false;
+            previous_is_cased = cased = true;
+        } else if (py_islower(cp)) {
+            if (!previous_is_cased) return false;
+            previous_is_cased = cased = true;
+        } else {
+            previous_is_cased = false;
         }
     }
-
-    return has_cased;
+    return cased;
 }
 
 inline bool str::isspace() const {
@@ -971,23 +1023,8 @@ inline bool str::isspace() const {
 }
 
 inline bool str::isprintable() const {
-    const auto& cps = get_code_points();
-    if (cps.empty()) return true;
-
-    for (code_point cp : cps) {
-        if (cp == 0x2028 || cp == 0x2029) return false;
-        int8_t cat = u_charType(cp);
-        if (cat == U_GENERAL_OTHER_TYPES ||
-            cat == U_CONTROL_CHAR ||
-            cat == U_FORMAT_CHAR ||
-            cat == U_UNASSIGNED ||
-            cat == U_PRIVATE_USE_CHAR ||
-            cat == U_SURROGATE) {
-            return false;
-        }
-        if (u_hasBinaryProperty(cp, UCHAR_DEFAULT_IGNORABLE_CODE_POINT)) {
-            return false;
-        }
+    for (code_point cp : get_code_points()) {
+        if (!is_printable(cp)) return false;
     }
     return true;
 }
@@ -1013,9 +1050,8 @@ inline bool str::startswith(const str& prefix, std::size_t start, std::size_t en
     const auto& main_cps = get_code_points();
     const auto& prefix_cps = prefix.get_code_points();
 
-    if (prefix_cps.empty()) return true;
-    if (end == npos) end = main_cps.size();
-    if (start + prefix_cps.size() > end) return false;
+    if (end > main_cps.size()) end = main_cps.size();
+    if (start > end || prefix_cps.size() > end - start) return false;
 
     for (std::size_t i = 0; i < prefix_cps.size(); ++i) {
         if (main_cps[start + i] != prefix_cps[i]) return false;
@@ -1027,17 +1063,13 @@ inline bool str::endswith(const str& suffix, std::size_t start, std::size_t end)
     const auto& main_cps = get_code_points();
     const auto& suffix_cps = suffix.get_code_points();
 
-    if (end == npos) end = main_cps.size();
-    if (start > main_cps.size()) start = main_cps.size();
     if (end > main_cps.size()) end = main_cps.size();
     if (start > end) return false;
 
-    if (suffix_cps.empty()) return true;
-    std::size_t required = suffix_cps.size();
+    const std::size_t required = suffix_cps.size();
     if (end - start < required) return false;
 
-    std::size_t pos = end - required;
-    if (pos < start) return false;
+    const std::size_t pos = end - required;
     for (std::size_t i = 0; i < required; ++i) {
         if (main_cps[pos + i] != suffix_cps[i]) return false;
     }
@@ -1137,28 +1169,43 @@ inline str str::expandtabs(std::size_t tabsize) const {
 }
 
 // ——— CRTP special methods (Python-style __*__) ———
+// Python's escaping, but always in double quotes (a pyish convention: see the dict tests),
+// so a double quote is escaped and a single quote is not.
 inline str str::__repr__() const {
-    // Add double quotes around the string, with proper escaping for quotes and backslashes
+    static const char digits[] = "0123456789abcdef";
     std::string result = "\"";
-    for (char c : utf8_data_) {
-        if (c == '"') {
-            result += "\\\"";
-        } else if (c == '\\') {
-            result += "\\\\";
-        } else if (c == '\n') {
+    auto append_hex = [&](char prefix, code_point cp, int width) {
+        result += '\\';
+        result += prefix;
+        for (int shift = (width - 1) * 4; shift >= 0; shift -= 4) {
+            result += digits[(cp >> shift) & 0xF];
+        }
+    };
+    for (code_point cp : get_code_points()) {
+        if (cp == '"' || cp == '\\') {
+            result += '\\';
+            result += static_cast<char>(cp);
+        } else if (cp == '\n') {
             result += "\\n";
-        } else if (c == '\r') {
+        } else if (cp == '\r') {
             result += "\\r";
-        } else if (c == '\t') {
+        } else if (cp == '\t') {
             result += "\\t";
+        } else if (cp < ' ' || cp == 0x7F) {
+            append_hex('x', cp, 2);
+        } else if (cp < 0x7F || is_printable(cp)) {
+            append_utf8(cp, result);
+        } else if (cp <= 0xFF) {
+            append_hex('x', cp, 2);
+        } else if (cp <= 0xFFFF) {
+            append_hex('u', cp, 4);
         } else {
-            result += c;
+            append_hex('U', cp, 8);
         }
     }
-    result += "\"";
-    return str(result);
+    result += '"';
+    return str(std::move(result));
 }
-
 
 inline str str::__str__() const {
     return str(utf8_data_);

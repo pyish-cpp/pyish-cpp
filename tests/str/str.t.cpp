@@ -136,7 +136,7 @@ TEST(StrTest, ReplaceSplitAndJoin) {
 
     auto rwords = str("  a  b c  ").rsplit(str(), 1);
     ASSERT_EQ(rwords.size(), 2u);
-    EXPECT_EQ(rwords[0].utf8(), "a  b");
+    EXPECT_EQ(rwords[0].utf8(), "  a  b");
     EXPECT_EQ(rwords[1].utf8(), "c");
 
     auto explicit_rsplit = str("a,b,c").rsplit(",", 1);

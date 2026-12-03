@@ -103,7 +103,7 @@ cd build
 ctest --output-on-failure
 ```
 
-The differential tests in `tests/differential` run `Int` arithmetic and `str` methods on many inputs and compare every result with CPython. Remaining known differences are listed, with reasons, in `tests/differential/check_str.py`.
+The differential tests in `tests/differential` run `Int` arithmetic and `str` methods on many inputs and compare every result with CPython. `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
 ## Project Layout
 
@@ -117,5 +117,4 @@ The differential tests in `tests/differential` run `Int` arithmetic and `str` me
 ## Near-Term Direction
 
 - **`str` storage:** most `str` methods currently decode to code points and re-encode through ICU on every call. A compact representation in the style of CPython's PEP 393 is drafted in `include/pyish/str_draft.h`.
-- **`str` behavior:** close the remaining differences from Python listed in `tests/differential/check_str.py` (case mapping, `title`, `center`, `repr` escaping, and a few predicates).
 - **Attributes:** `setattr` currently keeps attributes in a global table keyed by object address; they should live in the object.

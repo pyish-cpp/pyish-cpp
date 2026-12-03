@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
             emit("startswith", i, j, [&] { return flag(s.startswith(p)); });
             emit("startswith_from1", i, j, [&] { return flag(s.startswith(p, 1)); });
             emit("endswith", i, j, [&] { return flag(s.endswith(p)); });
+            emit("endswith_from2", i, j, [&] { return flag(s.endswith(p, 2)); });
             if (!p.utf8().empty()) {  // an empty separator means "whitespace" in pyish
                 emit("split_sep", i, j, [&] { return list(s.split(p)); });
                 emit("split_sep_max1", i, j, [&] { return list(s.split(p, 1)); });
