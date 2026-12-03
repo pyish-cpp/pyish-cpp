@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -78,8 +79,9 @@ inline bool is_ascii(std::string_view bytes) noexcept {
     return true;
 }
 
-// Decodes UTF-8, calling sink(code_point) for each code point and bad(byte_offset) once per
-// maximal subpart of an ill-formed sequence (the unit Unicode recommends replacing).
+// Decodes UTF-8, calling sink(code_point) for each code point and bad(start, end) with the
+// byte range of each maximal subpart of an ill-formed sequence (the unit Unicode recommends
+// replacing, and the range Python's decoder reports).
 template<typename Sink, typename Bad>
 inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
     const auto* s = reinterpret_cast<const unsigned char*>(bytes.data());
@@ -107,7 +109,7 @@ inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
             if (lead == 0xF0) lo = 0x90;
             if (lead == 0xF4) hi = 0x8F;  // nothing past U+10FFFF
         } else {
-            bad(i);
+            bad(i, i + 1);
             ++i;
             continue;
         }
@@ -125,7 +127,7 @@ inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
         if (ok) {
             sink(cp);
         } else {
-            bad(i);
+            bad(i, j);
         }
         i = j;
     }
@@ -134,7 +136,55 @@ inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
 // Decodes UTF-8 as ICU does: each maximal subpart of an ill-formed sequence becomes U+FFFD.
 template<typename Sink>
 inline void decode_utf8(std::string_view bytes, Sink&& sink) {
-    decode_utf8_with(bytes, sink, [&](std::size_t) { sink(static_cast<std::uint32_t>(0xFFFD)); });
+    decode_utf8_with(bytes, sink, [&](std::size_t, std::size_t) { sink(static_cast<std::uint32_t>(0xFFFD)); });
+}
+
+// The offset of the first ill-formed byte sequence, or npos if the bytes are well-formed
+// UTF-8; ascii is set to whether every byte is ASCII. Skips ASCII eight bytes at a time.
+inline std::size_t find_invalid_utf8(std::string_view bytes, bool& ascii) noexcept {
+    constexpr std::size_t npos = static_cast<std::size_t>(-1);
+    const auto* s = reinterpret_cast<const unsigned char*>(bytes.data());
+    const std::size_t n = bytes.size();
+    auto continuation = [&](std::size_t k) { return (s[k] & 0xC0) == 0x80; };
+    ascii = true;
+    std::size_t i = 0;
+    while (i < n) {
+        if (s[i] < 0x80) {
+            while (i + 8 <= n) {
+                std::uint64_t word;
+                std::memcpy(&word, s + i, 8);
+                if (word & 0x8080808080808080ULL) break;
+                i += 8;
+            }
+            while (i < n && s[i] < 0x80) ++i;
+            continue;
+        }
+        ascii = false;
+        const unsigned char lead = s[i];
+        if (lead >= 0xC2 && lead <= 0xDF) {
+            if (i + 1 >= n || !continuation(i + 1)) return i;
+            i += 2;
+        } else if (lead >= 0xE0 && lead <= 0xEF) {
+            if (i + 2 >= n) return i;
+            const unsigned char b1 = s[i + 1];
+            const bool b1_ok = lead == 0xE0 ? (b1 >= 0xA0 && b1 <= 0xBF)
+                : lead == 0xED ? (b1 >= 0x80 && b1 <= 0x9F)
+                : (b1 & 0xC0) == 0x80;
+            if (!b1_ok || !continuation(i + 2)) return i;
+            i += 3;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            if (i + 3 >= n) return i;
+            const unsigned char b1 = s[i + 1];
+            const bool b1_ok = lead == 0xF0 ? (b1 >= 0x90 && b1 <= 0xBF)
+                : lead == 0xF4 ? (b1 >= 0x80 && b1 <= 0x8F)
+                : (b1 & 0xC0) == 0x80;
+            if (!b1_ok || !continuation(i + 2) || !continuation(i + 3)) return i;
+            i += 4;
+        } else {
+            return i;
+        }
+    }
+    return npos;
 }
 
 inline void append_utf8(std::uint32_t cp, std::string& out) {
@@ -246,7 +296,7 @@ private:
                 ++count;
                 max_cp = cp > max_cp ? cp : max_cp;
             },
-            [&](std::size_t) {
+            [&](std::size_t, std::size_t) {
                 ++count;
                 max_cp = max_cp > 0xFFFD ? max_cp : 0xFFFD;
                 well_formed = false;

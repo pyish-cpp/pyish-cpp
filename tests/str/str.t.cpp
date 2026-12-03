@@ -332,7 +332,16 @@ TEST(StrTest, DecodeErrorHandlers) {
     EXPECT_EQ(str::decode("plain ascii").length(), 11u);
     // As in Python, an unknown handler is only an error when there is an error to handle.
     EXPECT_EQ(str::decode("\u00e9", "utf-8", "bogus").utf8(), "\u00e9");
-    EXPECT_THROW(str::decode(bytes, "utf-8", "bogus"), UnicodeError);
+    EXPECT_THROW(str::decode(bytes, "utf-8", "bogus"), LookupError);
+    EXPECT_THROW(str::decode("x", "latin-9"), LookupError);
+    EXPECT_EQ(str::decode("x", "UTF_8").utf8(), "x");
+    EXPECT_EQ(str::decode(bytes, "utf-8", "backslashreplace").utf8(), "ok\\xff\\xe2\\x82!");
+    try {
+        (void)str::decode(bytes);
+        FAIL() << "expected UnicodeDecodeError";
+    } catch (const UnicodeDecodeError& error) {
+        EXPECT_STREQ(error.what(), "'utf-8' codec can't decode byte 0xff in position 2: invalid start byte");
+    }
 }
 
 TEST(StrTest, CopiesAndMovesKeepTheirOwnIndex) {

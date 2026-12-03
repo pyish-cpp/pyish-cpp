@@ -70,8 +70,8 @@ void emit(const char* method, std::size_t i, std::size_t j, Fn&& fn) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "usage: str_harness <inputs> <patterns>\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: str_harness <inputs> <patterns> [<byte inputs>]\n";
         return 2;
     }
     const auto inputs = load(argv[1]);
@@ -132,6 +132,25 @@ int main(int argc, char** argv) {
                 emit("rpartition", i, j, [&] { return list(s.rpartition(p)); });
                 emit("strip_chars", i, j, [&] { return hex(s.strip(p)); });
             }
+        }
+    }
+    // Byte strings, mostly ill-formed UTF-8, through str::decode's error handlers. For
+    // strict, the exception message is compared too.
+    if (argc == 4) {
+        const auto byte_inputs = load(argv[3]);
+        for (std::size_t i = 0; i < byte_inputs.size(); ++i) {
+            const std::string& b = byte_inputs[i];
+            for (const char* handler : {"replace", "ignore", "backslashreplace"}) {
+                const std::string method = std::string("decode_") + handler;
+                emit(method.c_str(), i, 0, [&] { return hex(str::decode(b, "utf-8", handler)); });
+            }
+            std::string strict;
+            try {
+                strict = hex(str::decode(b));
+            } catch (const pyish::UnicodeDecodeError& error) {
+                strict = std::string("EXC:") + error.what();
+            }
+            std::cout << "decode_strict\t" << i << "\t0\t" << strict << '\n';
         }
     }
     return 0;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pyish {
@@ -28,7 +29,8 @@ public:
 
     Int __getitem__(const Int& index) const;
     Bytes __getitem__(const Slice& slice) const;
-    str decode() const;
+    // As Python's bytes.decode: see str::decode for the error handlers.
+    str decode(std::string_view encoding = "utf-8", std::string_view errors = "strict") const;
 
     std::string to_string() const;
     explicit operator std::string() const { return to_string(); }
@@ -76,7 +78,8 @@ public:
     void insert(const Int& index, const Int& value);
     Int pop();
     Int pop(const Int& index);
-    str decode() const;
+    // As Python's bytes.decode: see str::decode for the error handlers.
+    str decode(std::string_view encoding = "utf-8", std::string_view errors = "strict") const;
     void clear() noexcept { bytes_.clear(); }
 
     std::string to_string() const;

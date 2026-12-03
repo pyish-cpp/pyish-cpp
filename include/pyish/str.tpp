@@ -1283,30 +1283,68 @@ inline std::string str::encode(const std::string& encoding, const std::string& e
     return utf8_data_;
 }
 
-// errors is "strict" (ill-formed UTF-8 throws), "replace" (each ill-formed sequence becomes
-// U+FFFD) or "ignore" (they are dropped), as in Python. As there, the handler is only looked
-// up when an error is found.
-inline str str::decode(const std::string& bytes, const std::string& encoding, const std::string& errors) {
-    if (encoding != "utf-8") {
-        throw UnicodeError("Unsupported encoding: " + encoding);
+namespace {
+
+// Python's spelling rules for this codec's name: case and '-'/'_' do not matter.
+inline bool is_utf8_name(std::string_view encoding) {
+    std::string name;
+    for (char c : encoding) {
+        if (c == '-' || c == '_') continue;
+        name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
-    if (detail::is_ascii(bytes)) {
-        return from_ascii(bytes);
+    return name == "utf8";
+}
+
+} // namespace
+
+// errors is "strict" (raise UnicodeDecodeError), "replace" (U+FFFD), "ignore" (drop) or
+// "backslashreplace" (\xNN per byte), each applied to every maximal ill-formed subpart, as in
+// Python. As there, the handler name is only looked up when there is an error to handle.
+// Well-formed input is validated, then copied: it is never decoded to code points.
+inline str str::decode(std::string_view bytes, std::string_view encoding, std::string_view errors) {
+    if (!is_utf8_name(encoding)) {
+        throw LookupError("unknown encoding: " + std::string(encoding));
     }
-    std::string result;
-    result.reserve(bytes.size());
-    detail::decode_utf8_with(bytes,
-        [&](code_point cp) { append_utf8(cp, result); },
-        [&](std::size_t position) {
+    bool ascii = true;
+    const std::size_t first_bad = detail::find_invalid_utf8(bytes, ascii);
+    if (first_bad == npos) {
+        return ascii ? from_ascii(std::string(bytes)) : str(std::string(bytes));
+    }
+
+    static const char digits[] = "0123456789abcdef";
+    std::string result(bytes.substr(0, first_bad));
+    std::size_t copied = first_bad;
+    const std::string_view rest = bytes.substr(first_bad);
+    detail::decode_utf8_with(rest,
+        [](code_point) {},
+        [&](std::size_t start, std::size_t end) {
+            start += first_bad;
+            end += first_bad;
+            result.append(bytes, copied, start - copied);
+            copied = end;
             if (errors == "strict") {
-                throw UnicodeDecodeError("'utf-8' codec can't decode byte at position " + std::to_string(position));
-            }
-            if (errors == "replace") {
+                const auto lead = static_cast<unsigned char>(bytes[start]);
+                const char* reason = lead < 0xC2 || lead > 0xF4 ? "invalid start byte"
+                    : end == bytes.size() ? "unexpected end of data"
+                    : "invalid continuation byte";
+                std::string where = end - start == 1
+                    ? std::string("byte 0x") + digits[lead >> 4] + digits[lead & 15] + " in position " + std::to_string(start)
+                    : "bytes in position " + std::to_string(start) + "-" + std::to_string(end - 1);
+                throw UnicodeDecodeError("'utf-8' codec can't decode " + where + ": " + reason);
+            } else if (errors == "replace") {
                 append_utf8(0xFFFD, result);
+            } else if (errors == "backslashreplace") {
+                for (std::size_t k = start; k < end; ++k) {
+                    const auto byte = static_cast<unsigned char>(bytes[k]);
+                    result += "\\x";
+                    result += digits[byte >> 4];
+                    result += digits[byte & 15];
+                }
             } else if (errors != "ignore") {
-                throw UnicodeError("Unsupported error handler: " + errors);
+                throw LookupError("unknown error handler name '" + std::string(errors) + "'");
             }
         });
+    result.append(bytes, copied, std::string_view::npos);
     return str(std::move(result));
 }
 

@@ -12,7 +12,10 @@ TEST(BytesTest, ReprIndexSliceAndHash) {
     EXPECT_TRUE(value.is_true());
     EXPECT_EQ((value + Bytes{66}).to_string(), "b'A\\n\\xffB'");
     EXPECT_EQ(value.hash(), value.hash());
-    EXPECT_EQ(value.decode().utf8(), std::string("A\n\xff", 3));
+    // As in Python, \xff is not UTF-8: decoding is strict unless told otherwise.
+    EXPECT_THROW(value.decode(), UnicodeDecodeError);
+    EXPECT_EQ(value.decode("utf-8", "replace").utf8(), "A\n\uFFFD");
+    EXPECT_EQ(value.decode("utf-8", "backslashreplace").utf8(), "A\n\\xff");
 }
 
 TEST(ByteArrayTest, ReprMutationAndUnhashable) {

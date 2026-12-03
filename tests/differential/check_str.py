@@ -15,6 +15,21 @@ INPUTS = ["", "a", "abc", "abcab", "aaaa", "  hello  world  ", "Hello World", "h
           "abababababab", "Ab Cd-ef_gh 3rd", "\x85x\x85", "İi", "ΣΑΣ σας", "٣4", "Ⅻ", "x²",
           "²", "ª", "ᾼ ᾳ", "a\u00a0b", "\u115f", "they're bill's", "ΌΣΟΣ.Σ", "Σ", "aΣ'", "\x00\x7f\x80\u200b\U000e0001",
           "'\"\\", "ŉ ǰ ﬃ", "AbC ǅ"]
+# Byte strings for str::decode: the edge cases of each sequence length, then random bytes
+# weighted toward lead and continuation bytes (fixed seed, so the inputs are stable).
+def _byte_inputs():
+    import random
+    fixed = [b"", b"ok", b"\xff", b"\xc3", b"\xc3A", b"\xc3\xa9", b"\xe2\x82", b"\xe2\x82\xac", b"\xe0\x80\x80",
+             b"\xed\xa0\x80", b"\xf0\x9f\x98", b"\xf0\x9f\x98\x80", b"\xf4\x90\x80\x80", b"\xc0\xaf",
+             b"a\x80b", b"\xf5x", b"ab\xe2\x82\xacc\xff\xfed"]
+    rng = random.Random(7)
+    pool = [0x41, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xe1, 0xed, 0xef, 0xf0, 0xf1, 0xf4, 0xf5, 0xff]
+    rand = [bytes(rng.choice(pool) if rng.random() < 0.7 else rng.randrange(256) for _ in range(rng.randrange(1, 9)))
+            for _ in range(400)]
+    return fixed + rand
+
+
+BYTE_INPUTS = _byte_inputs()
 PATTERNS = ["", "a", "ab", "abc", ",", "😀", " ", "ß"]
 
 KNOWN_DIFFERENCES = {}
@@ -47,6 +62,12 @@ def expected(method, s, p):
         "partition": lambda: joined(s.partition(p)), "rpartition": lambda: joined(s.rpartition(p)),
         "strip_chars": lambda: h(s.strip(p)),
     }
+    if method.startswith("decode_"):
+        handler = method[len("decode_"):]
+        try:
+            return h(s.decode("utf-8", handler))
+        except UnicodeDecodeError as error:
+            return "EXC:" + str(error)
     try:
         if method in table:
             return table[method]()
@@ -59,11 +80,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         inputs_path = os.path.join(tmp, "inputs.hex")
         patterns_path = os.path.join(tmp, "patterns.hex")
+        bytes_path = os.path.join(tmp, "bytes.hex")
+        with open(bytes_path, "w") as f:
+            f.writelines(b.hex() + "\n" for b in BYTE_INPUTS)
         with open(inputs_path, "w") as f:
             f.writelines(s.encode().hex() + "\n" for s in INPUTS)
         with open(patterns_path, "w") as f:
             f.writelines(p.encode().hex() + "\n" for p in PATTERNS)
-        out = subprocess.run([sys.argv[1], inputs_path, patterns_path],
+        out = subprocess.run([sys.argv[1], inputs_path, patterns_path, bytes_path],
                              capture_output=True, text=True, check=True).stdout.splitlines()
 
     mismatches = {}
@@ -71,7 +95,7 @@ def main():
     for line in out:
         method, i, j, got = line.split("\t")
         checked.add(method)
-        s, p = INPUTS[int(i)], PATTERNS[int(j)]
+        s, p = (BYTE_INPUTS[int(i)], None) if method.startswith("decode_") else (INPUTS[int(i)], PATTERNS[int(j)])
         want = expected(method, s, p)
         if got != want:
             mismatches.setdefault(method, []).append((s, p, got, want))

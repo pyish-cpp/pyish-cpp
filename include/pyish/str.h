@@ -132,7 +132,8 @@ public:
 
     // Encoding (UTF-8 only for now)
     std::string encode(const std::string& encoding = "utf-8", const std::string& errors = "strict") const;
-    static str decode(const std::string& bytes, const std::string& encoding = "utf-8", const std::string& errors = "strict");
+    // errors: "strict" (raise UnicodeDecodeError), "replace", "ignore" or "backslashreplace".
+    static str decode(std::string_view bytes, std::string_view encoding = "utf-8", std::string_view errors = "strict");
     str expandtabs(std::size_t tabsize = 8) const;
 
     // ——— CRTP special methods (Python-style __*__ names) ———
