@@ -278,3 +278,67 @@ TEST(StrTest, IsAlphaAcceptsEveryLetterCategory) {
     EXPECT_TRUE(str("\xC7\x85").isalpha());          // ǅ (titlecase)
     EXPECT_FALSE(str("Hello World").isalpha());
 }
+
+TEST(StrTest, StorageWidths) {
+    // ASCII, Latin-1, BMP and astral strings are indexed at 1, 1, 2 and 4 bytes per code point.
+    const str ascii("hello");
+    const str latin1("caf\u00e9 \u00df");
+    const str bmp("\u65e5\u672c\u8a9e x");
+    const str astral("a\U0001F600b");
+
+    EXPECT_EQ(ascii.length(), 5u);
+    EXPECT_EQ(latin1.length(), 6u);
+    EXPECT_EQ(latin1.char_at(3), 0xE9u);
+    EXPECT_EQ(bmp.length(), 5u);
+    EXPECT_EQ(bmp.char_at(1), 0x672Cu);
+    EXPECT_EQ(astral.length(), 3u);
+    EXPECT_EQ(astral.char_at(1), 0x1F600u);
+    EXPECT_EQ(astral.slice(1, 2).utf8(), "\U0001F600");
+    EXPECT_EQ(astral.reverse().utf8(), "b\U0001F600a");
+    EXPECT_EQ(bmp.find(str("x")), 4u);
+    EXPECT_EQ(latin1.upper().utf8(), "CAF\u00c9 SS");
+}
+
+TEST(StrTest, IllFormedUtf8ReadsAsReplacementCharacters) {
+    // Each maximal ill-formed subpart reads as one U+FFFD, as with ICU and Python's "replace".
+    const str truncated(std::string("a\xE2\x82z", 4));  // a 3-byte sequence cut short
+    EXPECT_EQ(truncated.length(), 3u);
+    EXPECT_EQ(truncated.char_at(1), 0xFFFDu);
+
+    const str surrogate(std::string("\xED\xA0\x80", 3));  // an encoded surrogate: 3 subparts
+    EXPECT_EQ(surrogate.length(), 3u);
+
+    EXPECT_EQ(str(std::vector<code_point>{'a', 0xD800, 'b'}).utf8(), "a\uFFFDb");
+    EXPECT_THROW(str(std::vector<code_point>{0x110000}), UnicodeError);
+}
+
+TEST(StrTest, DecodeErrorHandlers) {
+    const std::string bytes("ok\xFF\xE2\x82!", 6);
+    EXPECT_THROW(str::decode(bytes), UnicodeDecodeError);
+    EXPECT_EQ(str::decode(bytes, "utf-8", "replace").utf8(), "ok\uFFFD\uFFFD!");
+    EXPECT_EQ(str::decode(bytes, "utf-8", "ignore").utf8(), "ok!");
+    EXPECT_EQ(str::decode("plain ascii").length(), 11u);
+    // As in Python, an unknown handler is only an error when there is an error to handle.
+    EXPECT_EQ(str::decode("\u00e9", "utf-8", "bogus").utf8(), "\u00e9");
+    EXPECT_THROW(str::decode(bytes, "utf-8", "bogus"), UnicodeError);
+}
+
+TEST(StrTest, CopiesAndMovesKeepTheirOwnIndex) {
+    str original("\u65e5\u672c\u8a9e");
+    EXPECT_EQ(original.length(), 3u);  // builds the index
+
+    str copy = original;
+    EXPECT_EQ(copy.length(), 3u);
+    EXPECT_EQ(copy.char_at(2), 0x8A9Eu);
+
+    str moved = std::move(copy);
+    EXPECT_EQ(moved.char_at(0), 0x65E5u);
+
+    str assigned("ascii");
+    EXPECT_EQ(assigned.length(), 5u);
+    assigned = original;
+    EXPECT_EQ(assigned.length(), 3u);
+    assigned = str("back to ascii");
+    EXPECT_EQ(assigned.length(), 13u);
+    EXPECT_EQ(original.char_at(1), 0x672Cu);
+}

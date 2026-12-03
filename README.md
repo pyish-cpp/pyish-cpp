@@ -32,6 +32,8 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - An `itertools` module under `modules/itertools`
 - A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
 
+`str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`).
+
 Some Python features are intentionally incomplete or still represented as `Unsupported`. This is expected: the project is being built around the pieces that are most useful for real library work.
 
 ## Example
@@ -129,7 +131,3 @@ The differential tests in `tests/differential` run `Int` arithmetic and `str` me
 - [modules](modules): separately built extension-style modules
 - [tests](tests): test suites
 - [scripts](scripts): project utilities
-
-## Near-Term Direction
-
-- **`str` storage:** most `str` methods currently decode to code points and re-encode through ICU on every call. A compact representation in the style of CPython's PEP 393 is drafted in `include/pyish/str_draft.h`.

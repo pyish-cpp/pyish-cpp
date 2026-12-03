@@ -3,7 +3,7 @@
 #define PYISH_STR_H
 
 #include "pyish/exceptions.h"
-#include "pyish/detail/box.h"
+#include "pyish/detail/str_index.h"
 #include <string>
 #include <vector>
 #include <optional>
@@ -149,10 +149,15 @@ public:
     AnyIterator __iter__() const;
 
 private:
+    // UTF-8 is the canonical form; index_ is the code-point index, built on first use (see
+    // detail/str_index.h). ASCII strings need no index: their bytes are their code points.
     std::string utf8_data_;
-    mutable detail::cache_box<std::vector<code_point>> cached_code_points;
+    detail::str_index index_;
 
-    const std::vector<code_point>& get_code_points() const;
+    detail::code_point_view code_points() const { return index_.view(utf8_data_); }
+    bool is_ascii() const { return index_.is_ascii(utf8_data_); }
+    // A str from bytes the caller knows are ASCII.
+    static str from_ascii(std::string bytes);
 };
 
 } // namespace pyish
