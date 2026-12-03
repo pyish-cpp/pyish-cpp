@@ -2,11 +2,13 @@
 #include <gtest/gtest.h>
 #include <stdexcept>
 #include <iostream>
+#include <memory>
 using namespace pyish;
 
 // ——— Custom object for testing ———
 struct CustomObject : object<CustomObject> {
     std::string data;
+    InstanceDict __dict__;
 
     explicit CustomObject(const std::string& d) : data(d) {}
     CustomObject(int i) : data(std::to_string(i)) {}  // ← allows CustomObject(123)
@@ -35,6 +37,7 @@ struct CallableObject : object<CallableObject> {
 
 struct PersonObject : object<PersonObject> {
     std::string name;
+    InstanceDict __dict__;
 
     explicit PersonObject(std::string value) : name(std::move(value)) {}
 };
@@ -311,6 +314,39 @@ TEST(ObjectTest, AttributeStorageAndLookup) {
     delattr(obj, "color");
     EXPECT_FALSE(hasattr(obj, "color"));
     EXPECT_THROW((void)getattr(obj, "color"), AttributeError);
+}
+
+TEST(ObjectTest, AttributesBelongToTheObject) {
+    auto first = std::make_unique<CustomObject>("first");
+    setattr(*first, "color", AnyObject("red"));
+
+    // A copy gets its own attributes; changing one does not change the other.
+    CustomObject copy = *first;
+    EXPECT_EQ(getattr(copy, "color").as<str>().utf8(), "red");
+    setattr(copy, "color", AnyObject("blue"));
+    EXPECT_EQ(getattr(*first, "color").as<str>().utf8(), "red");
+
+    // A move takes them along.
+    CustomObject moved = std::move(copy);
+    EXPECT_EQ(getattr(moved, "color").as<str>().utf8(), "blue");
+
+    // They die with the object: a new object, even at a reused address, starts with none.
+    first.reset();
+    auto second = std::make_unique<CustomObject>("second");
+    EXPECT_FALSE(hasattr(*second, "color"));
+    EXPECT_EQ(vars(*second).size(), 0u);
+    EXPECT_THROW(delattr(*second, "color"), AttributeError);
+}
+
+TEST(ObjectTest, TypesWithoutInstanceDictHaveNoAttributes) {
+    static_assert(runtime_detail::has_instance_dict_v<CustomObject>);
+    static_assert(!runtime_detail::has_instance_dict_v<IdentityOnlyObject>);
+    static_assert(!runtime_detail::has_instance_dict_v<Int>);
+    static_assert(sizeof(CustomObject) == sizeof(std::string) + sizeof(void*));
+
+    IdentityOnlyObject plain(1);
+    EXPECT_FALSE(hasattr(plain, "color"));
+    EXPECT_THROW((void)getattr(plain, "color"), AttributeError);
 }
 
 TEST(ObjectTest, CallableAndDescriptorSupport) {

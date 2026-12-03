@@ -80,6 +80,22 @@ Parsed JSON becomes ordinary `pyish` values, so it can be inspected and modified
 
 On a 452 KB benchmark document, `loads` takes about 1.0 ms and `dumps` about 0.4 ms in a Release build, roughly 3x and 8x faster than CPython's `json` (`modules/json/benchmarks`).
 
+## Attributes
+
+A type gets Python-style dynamic attributes by declaring a `__dict__` member, as a Python class instance has one and an `int` does not:
+
+```cpp
+struct Point : object<Point> {
+    InstanceDict __dict__;
+};
+
+Point p;
+setattr(p, "label", AnyObject(str("origin")));
+str label = getattr(p, "label").as<str>();
+```
+
+The attributes are stored in the object: a copy gets its own copy of them, and they are destroyed with it. `InstanceDict` is one null pointer until the first attribute is set. On a type without it, `setattr`, `delattr` and `vars` do not compile, and `getattr` and `hasattr` find nothing.
+
 ## Building
 
 Requirements:
@@ -117,4 +133,3 @@ The differential tests in `tests/differential` run `Int` arithmetic and `str` me
 ## Near-Term Direction
 
 - **`str` storage:** most `str` methods currently decode to code points and re-encode through ICU on every call. A compact representation in the style of CPython's PEP 393 is drafted in `include/pyish/str_draft.h`.
-- **Attributes:** `setattr` currently keeps attributes in a global table keyed by object address; they should live in the object.

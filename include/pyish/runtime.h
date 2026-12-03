@@ -2,6 +2,7 @@
 
 #include "pyish/builtins/any_object.h"
 #include "pyish/builtins/dict.h"
+#include "pyish/detail/box.h"
 #include "pyish/object.h"
 #include "pyish/str.h"
 #include <functional>
@@ -10,6 +11,27 @@
 #include <type_traits>
 
 namespace pyish {
+
+// Per-object attribute storage for setattr, getattr, delattr and vars. A type opts in by
+// declaring a public member `pyish::InstanceDict __dict__;`, as a Python class instance has
+// a __dict__ and a builtin such as int does not. It is one null pointer until the first
+// attribute is set. The attributes belong to the object: a copy gets its own copy of them,
+// a move takes them along, and they are destroyed with the object.
+class InstanceDict {
+public:
+    const Dict* find() const noexcept { return dict_.has_value() ? &*dict_ : nullptr; }
+    Dict* find() noexcept { return dict_.has_value() ? &*dict_ : nullptr; }
+
+    Dict& ensure() {
+        if (!dict_.has_value()) {
+            dict_ = Dict();
+        }
+        return *dict_;
+    }
+
+private:
+    detail::deep_box<Dict> dict_;
+};
 
 class Type : public object<Type> {
 public:
