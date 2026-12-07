@@ -119,6 +119,18 @@ int main(int argc, char** argv) {
         emit("isspace", i, 0, [&] { return flag(s.isspace()); });
         emit("isprintable", i, 0, [&] { return flag(s.isprintable()); });
         emit("isidentifier", i, 0, [&] { return flag(s.isidentifier()); });
+        for (const char* codec : {"utf-8", "ascii", "latin-1"}) {
+            for (const char* handler : {"strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace"}) {
+                const std::string method = std::string("encode_") + codec + "_" + handler;
+                std::string result;
+                try {
+                    result = hex(s.encode(codec, handler));
+                } catch (const pyish::UnicodeEncodeError& error) {
+                    result = std::string("EXC:") + error.what();
+                }
+                std::cout << method << '\t' << i << "\t0\t" << result << '\n';
+            }
+        }
 
         for (std::size_t j = 0; j < patterns.size(); ++j) {
             const str p(patterns[j]);
@@ -154,17 +166,17 @@ int main(int argc, char** argv) {
         const auto byte_inputs = load(argv[3]);
         for (std::size_t i = 0; i < byte_inputs.size(); ++i) {
             const std::string& b = byte_inputs[i];
-            for (const char* handler : {"replace", "ignore", "backslashreplace"}) {
-                const std::string method = std::string("decode_") + handler;
-                emit(method.c_str(), i, 0, [&] { return hex(str::decode(b, "utf-8", handler)); });
+            for (const char* codec : {"utf-8", "ascii", "latin-1"}) {
+                for (const char* handler : {"strict", "replace", "ignore", "backslashreplace"}) {
+                    std::string result;
+                    try {
+                        result = hex(str::decode(b, codec, handler));
+                    } catch (const pyish::UnicodeDecodeError& error) {
+                        result = std::string("EXC:") + error.what();
+                    }
+                    std::cout << "decode_" << codec << "_" << handler << '\t' << i << "\t0\t" << result << '\n';
+                }
             }
-            std::string strict;
-            try {
-                strict = hex(str::decode(b));
-            } catch (const pyish::UnicodeDecodeError& error) {
-                strict = std::string("EXC:") + error.what();
-            }
-            std::cout << "decode_strict\t" << i << "\t0\t" << strict << '\n';
         }
     }
     return 0;

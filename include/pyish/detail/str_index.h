@@ -11,6 +11,9 @@
 
 namespace pyish::detail {
 
+// The codecs pyish implements (see str::encode and str::decode).
+enum class codec { utf8, ascii, latin1 };
+
 // Read-only view of a string's code points, stored one, two or four bytes each (the
 // PEP 393 kinds: Latin-1, UCS-2, UCS-4). Indexing is O(1) whatever the width.
 class code_point_view {

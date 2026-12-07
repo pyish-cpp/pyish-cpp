@@ -1407,75 +1407,181 @@ inline std::unordered_map<code_point, std::optional<code_point>> str::maketrans(
 }
 
 // ===== Encoding =====
-inline std::string str::encode(const std::string& encoding, const std::string& errors) const {
-    (void)errors;
-    if (encoding != "utf-8") {
-        throw UnicodeError("Unsupported encoding: " + encoding);
-    }
-    return utf8_data_;
-}
+namespace detail {
 
-namespace {
-
-// Python's spelling rules for this codec's name: case and '-'/'_' do not matter.
-inline bool is_utf8_name(std::string_view encoding) {
+// The codec an encoding name selects, by Python's spelling rules (case, '-', '_' and spaces do
+// not matter) and its usual aliases; nullopt for a codec pyish lacks.
+inline std::optional<codec> lookup_codec(std::string_view encoding) {
     std::string name;
     for (char c : encoding) {
-        if (c == '-' || c == '_') continue;
+        if (c == '-' || c == '_' || c == ' ') continue;
         name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
-    return name == "utf8";
+    if (name == "utf8" || name == "u8" || name == "utf" || name == "cp65001") return codec::utf8;
+    if (name == "ascii" || name == "usascii" || name == "us" || name == "646" || name == "csascii" ||
+        name == "cp367" || name == "ibm367" || name == "iso646us") {
+        return codec::ascii;
+    }
+    if (name == "latin1" || name == "latin" || name == "l1" || name == "iso88591" || name == "8859" ||
+        name == "cp819" || name == "ibm819" || name == "isoir100" || name == "csisolatin1") {
+        return codec::latin1;
+    }
+    return std::nullopt;
 }
 
-} // namespace
+inline codec require_codec(std::string_view encoding) {
+    if (const auto found = lookup_codec(encoding)) return *found;
+    throw LookupError("unknown encoding: " + std::string(encoding));
+}
+
+inline const char* codec_name(codec c) {
+    return c == codec::utf8 ? "utf-8" : c == codec::ascii ? "ascii" : "latin-1";
+}
+
+[[noreturn]] inline void unknown_error_handler(std::string_view errors) {
+    throw LookupError("unknown error handler name '" + std::string(errors) + "'");
+}
+
+inline void append_hex(std::string& out, std::uint32_t value, int digits) {
+    static const char hex[] = "0123456789abcdef";
+    for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4) {
+        out += hex[(value >> shift) & 15];
+    }
+}
+
+// Python's escape for a code point in backslashreplace output and in error messages.
+inline void append_escape(std::string& out, std::uint32_t cp) {
+    if (cp <= 0xFF) {
+        out += "\\x";
+        append_hex(out, cp, 2);
+    } else if (cp <= 0xFFFF) {
+        out += "\\u";
+        append_hex(out, cp, 4);
+    } else {
+        out += "\\U";
+        append_hex(out, cp, 8);
+    }
+}
+
+} // namespace detail
+
+// As Python's str.encode, returning the bytes. Ill-formed UTF-8 in this str reads as U+FFFD
+// (as everywhere in pyish), so it encodes as U+FFFD. errors applies to characters the codec
+// cannot encode: strict, ignore, replace ('?'), backslashreplace or xmlcharrefreplace.
+inline std::string str::encode(const std::string& encoding, const std::string& errors) const {
+    const detail::codec c = detail::require_codec(encoding);
+    if (is_well_formed() && (c == detail::codec::utf8 || is_ascii())) {
+        return utf8_data_;
+    }
+    const auto cps = code_points();
+    if (c == detail::codec::utf8) {
+        return encode_range(cps, 0, cps.size());
+    }
+    const std::uint32_t limit = c == detail::codec::ascii ? 0x80 : 0x100;
+    std::string out;
+    out.reserve(cps.size());
+    for (std::size_t i = 0; i < cps.size();) {
+        const std::uint32_t cp = cps[i];
+        if (cp < limit) {
+            out += static_cast<char>(cp);
+            ++i;
+            continue;
+        }
+        // Python's handlers take the whole run of characters the codec cannot encode.
+        std::size_t end = i + 1;
+        while (end < cps.size() && cps[end] >= limit) ++end;
+        if (errors == "strict") {
+            std::string message = std::string("'") + detail::codec_name(c) + "' codec can't encode ";
+            if (end - i == 1) {
+                message += "character '";
+                detail::append_escape(message, cp);
+                message += "' in position " + std::to_string(i);
+            } else {
+                message += "characters in position " + std::to_string(i) + "-" + std::to_string(end - 1);
+            }
+            message += c == detail::codec::ascii ? ": ordinal not in range(128)" : ": ordinal not in range(256)";
+            throw UnicodeEncodeError(message);
+        }
+        for (std::size_t k = i; k < end; ++k) {
+            if (errors == "replace") {
+                out += '?';
+            } else if (errors == "backslashreplace") {
+                detail::append_escape(out, cps[k]);
+            } else if (errors == "xmlcharrefreplace") {
+                out += "&#" + std::to_string(cps[k]) + ";";
+            } else if (errors != "ignore") {
+                detail::unknown_error_handler(errors);
+            }
+        }
+        i = end;
+    }
+    return out;
+}
 
 // errors is "strict" (raise UnicodeDecodeError), "replace" (U+FFFD), "ignore" (drop) or
-// "backslashreplace" (\xNN per byte), each applied to every maximal ill-formed subpart, as in
-// Python. As there, the handler name is only looked up when there is an error to handle.
-// Well-formed input is validated, then copied: it is never decoded to code points.
+// "backslashreplace" (\xNN per byte), each applied to every maximal ill-formed subpart (for
+// UTF-8) or byte (for ASCII), as in Python. As there, the handler name is only looked up when
+// there is an error to handle. Well-formed input is validated, then copied: it is never
+// decoded to code points.
 inline str str::decode(std::string_view bytes, std::string_view encoding, std::string_view errors) {
-    if (!is_utf8_name(encoding)) {
-        throw LookupError("unknown encoding: " + std::string(encoding));
-    }
+    const detail::codec c = detail::require_codec(encoding);
     bool ascii = true;
-    const std::size_t first_bad = detail::find_invalid_utf8(bytes, ascii);
+    const std::size_t first_bad = c == detail::codec::utf8 ? detail::find_invalid_utf8(bytes, ascii)
+        : detail::is_ascii(bytes) ? npos
+        : 0;
     if (first_bad == npos) {
         return ascii ? from_ascii(std::string(bytes)) : str(std::string(bytes));
     }
 
-    static const char digits[] = "0123456789abcdef";
-    std::string result(bytes.substr(0, first_bad));
-    std::size_t copied = first_bad;
-    const std::string_view rest = bytes.substr(first_bad);
-    detail::decode_utf8_with(rest,
-        [](code_point) {},
-        [&](std::size_t start, std::size_t end) {
-            start += first_bad;
-            end += first_bad;
-            result.append(bytes, copied, start - copied);
-            copied = end;
-            if (errors == "strict") {
-                const auto lead = static_cast<unsigned char>(bytes[start]);
-                const char* reason = lead < 0xC2 || lead > 0xF4 ? "invalid start byte"
-                    : end == bytes.size() ? "unexpected end of data"
-                    : "invalid continuation byte";
-                std::string where = end - start == 1
-                    ? std::string("byte 0x") + digits[lead >> 4] + digits[lead & 15] + " in position " + std::to_string(start)
-                    : "bytes in position " + std::to_string(start) + "-" + std::to_string(end - 1);
-                throw UnicodeDecodeError("'utf-8' codec can't decode " + where + ": " + reason);
-            } else if (errors == "replace") {
-                append_utf8(0xFFFD, result);
-            } else if (errors == "backslashreplace") {
-                for (std::size_t k = start; k < end; ++k) {
-                    const auto byte = static_cast<unsigned char>(bytes[k]);
-                    result += "\\x";
-                    result += digits[byte >> 4];
-                    result += digits[byte & 15];
-                }
-            } else if (errors != "ignore") {
-                throw LookupError("unknown error handler name '" + std::string(errors) + "'");
+    if (c == detail::codec::latin1) {
+        std::string result;
+        result.reserve(bytes.size() + bytes.size() / 2);
+        for (const char b : bytes) append_utf8(static_cast<unsigned char>(b), result);
+        return str(std::move(result));
+    }
+
+    std::string result;
+    std::size_t copied = 0;
+    auto bad = [&](std::size_t start, std::size_t end) {
+        result.append(bytes, copied, start - copied);
+        copied = end;
+        const auto lead = static_cast<unsigned char>(bytes[start]);
+        if (errors == "strict") {
+            const char* reason = c == detail::codec::ascii ? "ordinal not in range(128)"
+                : lead < 0xC2 || lead > 0xF4 ? "invalid start byte"
+                : end == bytes.size() ? "unexpected end of data"
+                : "invalid continuation byte";
+            std::string where;
+            if (end - start == 1) {
+                where = "byte 0x";
+                detail::append_hex(where, lead, 2);
+                where += " in position " + std::to_string(start);
+            } else {
+                where = "bytes in position " + std::to_string(start) + "-" + std::to_string(end - 1);
             }
-        });
+            throw UnicodeDecodeError(std::string("'") + detail::codec_name(c) + "' codec can't decode " +
+                where + ": " + reason);
+        } else if (errors == "replace") {
+            append_utf8(0xFFFD, result);
+        } else if (errors == "backslashreplace") {
+            for (std::size_t k = start; k < end; ++k) {
+                detail::append_escape(result, static_cast<unsigned char>(bytes[k]));
+            }
+        } else if (errors != "ignore") {
+            detail::unknown_error_handler(errors);
+        }
+    };
+    if (c == detail::codec::ascii) {
+        for (std::size_t i = first_bad; i < bytes.size(); ++i) {
+            if (static_cast<unsigned char>(bytes[i]) >= 0x80) bad(i, i + 1);
+        }
+    } else {
+        copied = first_bad;
+        result.assign(bytes.substr(0, first_bad));
+        detail::decode_utf8_with(bytes.substr(first_bad),
+            [](code_point) {},
+            [&](std::size_t start, std::size_t end) { bad(start + first_bad, end + first_bad); });
+    }
     result.append(bytes, copied, std::string_view::npos);
     return str(std::move(result));
 }

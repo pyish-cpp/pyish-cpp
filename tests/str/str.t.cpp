@@ -251,7 +251,7 @@ TEST(StrTest, StartswithEndswithAndTranslate) {
 TEST(StrTest, EncodeDecode) {
     str hello("Hello, 世界!");
     EXPECT_EQ(hello.encode(), std::string("Hello, 世界!"));
-    EXPECT_THROW((void)hello.encode("utf-16"), UnicodeError);
+    EXPECT_THROW((void)hello.encode("utf-16"), LookupError);
     EXPECT_EQ(str::decode("Hello, 世界!").utf8(), "Hello, 世界!");
 }
 

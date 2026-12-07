@@ -79,11 +79,11 @@ def expected(method, s, p):
         "replace_e_acute_max2": lambda: h(s.replace(p, "é", 2)),
         "lstrip_chars": lambda: h(s.lstrip(p)), "rstrip_chars": lambda: h(s.rstrip(p)),
     }
-    if method.startswith("decode_"):
-        handler = method[len("decode_"):]
+    if method.startswith(("decode_", "encode_")):
+        codec, handler = method.split("_", 2)[1:]
         try:
-            return h(s.decode("utf-8", handler))
-        except UnicodeDecodeError as error:
+            return h(s.decode(codec, handler)) if method.startswith("decode_") else s.encode(codec, handler).hex()
+        except (UnicodeDecodeError, UnicodeEncodeError) as error:
             return "EXC:" + str(error)
     try:
         if method in table:
