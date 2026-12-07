@@ -6,7 +6,9 @@
 
 #include "pyish/str.h"
 #include <algorithm>
+#include <bit>
 #include <cctype>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include "pyish/detail/unicode.h"
@@ -48,9 +50,10 @@ inline bool is_printable(code_point cp) { return unicode::has(cp, unicode::print
 
 using detail::append_utf8;
 
-// Python's whitespace (str.split, str.strip, str.isspace) restricted to ASCII.
+// Python's whitespace (str.split, str.strip, str.isspace) restricted to ASCII: \t \n \v \f \r,
+// 0x1C-0x1F and the space.
 inline bool is_ascii_space(unsigned char c) {
-    return c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x1C && c <= 0x1F);
+    return c <= ' ' && ((0x1F0003E00ULL >> c) & 1) != 0;
 }
 
 // UTF-8 for code points [start, end) of cps.
@@ -63,31 +66,127 @@ inline std::string encode_range(const detail::code_point_view& cps, std::size_t 
     return out;
 }
 
-// The byte offset n code points after byte pos, in well-formed UTF-8.
+// The byte offset n code points after byte pos (a character boundary) of well-formed UTF-8,
+// or s.size() if there are fewer. Counts lead (non-continuation) bytes eight at a time.
 inline std::size_t advance_utf8(std::string_view s, std::size_t pos, std::size_t n) {
-    for (; n > 0 && pos < s.size(); --n) {
-        const unsigned char c = static_cast<unsigned char>(s[pos]);
-        pos += c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    const std::size_t size = s.size();
+    while (pos + 8 <= size) {
+        std::uint64_t word;
+        std::memcpy(&word, p + pos, 8);
+        // A continuation byte is 10xxxxxx: bit 7 set and bit 6 clear.
+        const std::uint64_t continuations = word & ~(word << 1) & 0x8080808080808080ULL;
+        const auto leads = static_cast<std::size_t>(8 - std::popcount(continuations));
+        if (leads > n) break;
+        n -= leads;
+        pos += 8;
     }
-    return pos;
+    for (; pos < size; ++pos) {
+        if ((p[pos] & 0xC0) != 0x80) {
+            if (n == 0) return pos;
+            --n;
+        }
+    }
+    return size;
 }
 
-// Whether the code point at byte i of well-formed UTF-8 is whitespace; sets len to its size.
-inline bool space_at(std::string_view s, std::size_t i, std::size_t& len) {
+// The byte length of the whitespace character starting at byte i of s, or 0 if none does.
+// Each non-ASCII whitespace character is matched by its exact UTF-8, which starts with a lead
+// byte (C2, E1, E2 or E3) that no other character's encoding contains. So a match at any
+// byte, even in ill-formed text, is exactly where decoding would find that character.
+inline std::size_t space_length(std::string_view s, std::size_t i) noexcept {
     const auto* p = reinterpret_cast<const unsigned char*>(s.data()) + i;
-    if (p[0] < 0x80) {
-        len = 1;
-        return is_ascii_space(p[0]);
+    if (p[0] < 0x80) return is_ascii_space(p[0]) ? 1 : 0;
+    const std::size_t avail = s.size() - i;
+    switch (p[0]) {
+    case 0xC2:  // U+0085, U+00A0
+        return avail >= 2 && (p[1] == 0x85 || p[1] == 0xA0) ? 2 : 0;
+    case 0xE1:  // U+1680
+        return avail >= 3 && p[1] == 0x9A && p[2] == 0x80 ? 3 : 0;
+    case 0xE2:  // U+2000-U+200A, U+2028, U+2029, U+202F, U+205F
+        if (avail < 3) return 0;
+        if (p[1] == 0x80) {
+            return (p[2] >= 0x80 && p[2] <= 0x8A) || p[2] == 0xA8 || p[2] == 0xA9 || p[2] == 0xAF ? 3 : 0;
+        }
+        return p[1] == 0x81 && p[2] == 0x9F ? 3 : 0;
+    case 0xE3:  // U+3000
+        return avail >= 3 && p[1] == 0x80 && p[2] == 0x80 ? 3 : 0;
+    default:
+        return 0;
     }
-    code_point cp;
-    if (p[0] < 0xE0) {
-        len = 2; cp = ((p[0] & 0x1Fu) << 6) | (p[1] & 0x3Fu);
-    } else if (p[0] < 0xF0) {
-        len = 3; cp = ((p[0] & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+}
+
+// Up to eight bytes from p as a word whose low byte is p[0]; missing bytes are zero.
+inline std::uint64_t load_bytes(const char* p, std::size_t n) noexcept {
+    std::uint64_t x = 0;
+    if constexpr (std::endian::native == std::endian::little) {
+        std::memcpy(&x, p, n);
     } else {
-        len = 4; cp = ((p[0] & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) | ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+        for (std::size_t k = 0; k < n; ++k) {
+            x |= std::uint64_t{static_cast<unsigned char>(p[k])} << (8 * k);
+        }
     }
-    return py_isspace(cp);
+    return x;
+}
+
+// Bit k set where byte k of the eight in x (as load_bytes reads them) is ASCII whitespace.
+inline std::uint64_t ascii_space_bits(std::uint64_t x) noexcept {
+    constexpr std::uint64_t ones = 0x0101010101010101ULL;
+    constexpr std::uint64_t high = ones * 0x80;
+    const std::uint64_t low = x & ~high;  // no carries between bytes below
+    // The high bit of each byte of low + ones * (0x80 - n) says whether that byte is >= n.
+    auto at_least = [&](unsigned n) { return low + ones * (0x80 - n); };
+    const std::uint64_t spaces = ((at_least(9) & ~at_least(14)) | (at_least(28) & ~at_least(33))) & ~x & high;
+    return ((spaces >> 7) * 0x0102040810204080ULL) >> 56;
+}
+
+// Bit k set where byte k of the eight in x equals c.
+inline std::uint64_t byte_equal_bits(std::uint64_t x, unsigned char c) noexcept {
+    constexpr std::uint64_t ones = 0x0101010101010101ULL;
+    constexpr std::uint64_t low7 = ones * 0x7F;
+    const std::uint64_t t = x ^ (ones * c);
+    const std::uint64_t zero = ~(((t & low7) + low7) | t | low7);  // high bit where t's byte is 0
+    return ((zero >> 7) * 0x0102040810204080ULL) >> 56;
+}
+
+// Bit k set where byte base + k of s is part of a whitespace character, for the up to 64
+// bytes from base; bits past the end of s are set. carry holds the bits of a multi-byte
+// space that started in the previous 64 and ends in these, and receives any that start here
+// and end in the next.
+inline std::uint64_t space_mask(std::string_view s, std::size_t base, std::uint64_t& carry) noexcept {
+    const std::size_t n = std::min<std::size_t>(64, s.size() - base);
+    std::uint64_t spaces = carry;
+    std::uint64_t leads = 0;
+    carry = 0;
+    for (std::size_t w = 0; w < n; w += 8) {
+        const std::uint64_t x = load_bytes(s.data() + base + w, std::min<std::size_t>(8, n - w));
+        spaces |= ascii_space_bits(x) << w;
+        if (x & 0x8080808080808080ULL) {
+            // The lead bytes of non-ASCII whitespace (see space_length).
+            leads |= (byte_equal_bits(x, 0xC2) | byte_equal_bits(x, 0xE1) |
+                byte_equal_bits(x, 0xE2) | byte_equal_bits(x, 0xE3)) << w;
+        }
+    }
+    for (; leads != 0; leads &= leads - 1) {
+        const auto k = static_cast<std::size_t>(std::countr_zero(leads));
+        if (const std::size_t len = space_length(s, base + k)) {
+            const std::uint64_t bits = (std::uint64_t{1} << len) - 1;
+            spaces |= bits << k;
+            if (k + len > 64) carry = bits >> (64 - k);
+        }
+    }
+    if (n < 64) spaces |= ~std::uint64_t{0} << n;
+    return spaces;
+}
+
+// The byte length of the whitespace character ending at byte end (exclusive) of s, or 0.
+inline std::size_t space_length_before(std::string_view s, std::size_t end) noexcept {
+    const auto last = static_cast<unsigned char>(s[end - 1]);
+    if (last < 0x80) return is_ascii_space(last) ? 1 : 0;
+    const std::string_view head = s.substr(0, end);
+    if (end >= 2 && space_length(head, end - 2) == 2) return 2;
+    if (end >= 3 && space_length(head, end - 3) == 3) return 3;
+    return 0;
 }
 
 inline bool is_decimal_digits(const std::string& text) {
@@ -316,32 +415,40 @@ inline bool str::operator<(const str& other) const {
 
 // ===== Substring & Slicing =====
 inline str str::byte_range(std::size_t start, std::size_t end) const {
+    str result(std::string_view(utf8_data_).substr(start, end - start));
     if (index_.known_ascii()) {
-        return from_ascii(utf8_data_.substr(start, end - start));
+        result.index_.mark_ascii();
+    } else {
+        result.index_.mark_well_formed();
     }
-    return str(utf8_data_.substr(start, end - start));
+    return result;
 }
 
 inline str str::substring(std::size_t start, std::size_t end) const {
+    if (start >= end) return str();
+    // Well-formed text is sliced by bytes, without building the code-point table.
+    if (is_well_formed()) {
+        if (index_.known_ascii()) {
+            const std::size_t size = utf8_data_.size();
+            return start >= size ? str() : from_ascii(utf8_data_.substr(start, end - start));
+        }
+        const std::size_t first = advance_utf8(utf8_data_, 0, start);
+        return byte_range(first, advance_utf8(utf8_data_, first, end - start));
+    }
     const auto cps = code_points();
     if (start > cps.size()) start = cps.size();
     if (end > cps.size()) end = cps.size();
     if (start >= end) return str();
-    if (is_ascii()) {
-        return from_ascii(utf8_data_.substr(start, end - start));
-    }
-    if (is_well_formed()) {
-        const std::size_t first = advance_utf8(utf8_data_, 0, start);
-        return byte_range(first, advance_utf8(utf8_data_, first, end - start));
-    }
     return str(encode_range(cps, start, end));
 }
 
 inline str str::slice(int start, int stop, int step) const {
+    if (step == 0) throw ValueError("slice step cannot be zero");
+    if (step == 1 && start >= 0 && stop >= 0) {
+        return substring(static_cast<std::size_t>(start), static_cast<std::size_t>(stop));
+    }
     const auto cps = code_points();
     const int len = static_cast<int>(cps.size());
-
-    if (step == 0) throw ValueError("slice step cannot be zero");
     if (step == 1) {
         if (start < 0) start = std::max(start + len, 0);
         if (stop < 0) stop = std::max(stop + len, 0);
@@ -535,6 +642,75 @@ inline std::size_t str::count(const str& sub, std::size_t start, std::size_t end
 }
 
 inline str str::replace(const str& old_sub, const str& new_sub, std::size_t max_repl) const {
+    // Well-formed text: a byte match is a code point match. As CPython does, count the
+    // matches first, then build the result at its exact size.
+    if (!old_sub.utf8_data_.empty() && is_well_formed() && old_sub.is_well_formed()) {
+        const std::string_view text(utf8_data_);
+        const std::string_view old_bytes(old_sub.utf8_data_);
+        const std::string_view new_bytes(new_sub.utf8_data_);
+        const char* data = text.data();
+        const std::size_t size = text.size();
+        auto next_match = [&](std::size_t from) -> std::size_t {
+            if (old_bytes.size() == 1) {
+                const void* hit = from < size ? std::memchr(data + from, old_bytes[0], size - from) : nullptr;
+                return hit ? static_cast<std::size_t>(static_cast<const char*>(hit) - data) : npos;
+            }
+            return text.find(old_bytes, from);
+        };
+        std::size_t count = 0;
+        bool every_match = false;
+        if (old_bytes.size() == 1) {
+            // A plain loop vectorizes; a memchr call per match costs more on short text.
+            const auto total = static_cast<std::size_t>(std::count(text.begin(), text.end(), old_bytes[0]));
+            count = std::min(total, max_repl);
+            every_match = count == total;
+        } else {
+            for (std::size_t pos = next_match(0); pos != npos && count < max_repl;
+                 pos = next_match(pos + old_bytes.size())) {
+                ++count;
+            }
+        }
+        if (count == 0) return *this;
+
+        std::string result;
+        if (every_match && new_bytes.size() == 1) {
+            // Every occurrence of one byte becomes another: one branch-free pass.
+            result.resize(size);
+            const char from = old_bytes[0];
+            const char to = new_bytes[0];
+            char* out = result.data();
+            for (std::size_t i = 0; i < size; ++i) {
+                out[i] = data[i] == from ? to : data[i];
+            }
+        } else if (old_bytes.size() == new_bytes.size()) {
+            result = utf8_data_;
+            std::size_t pos = 0;
+            for (std::size_t k = 0; k < count; ++k, pos += old_bytes.size()) {
+                pos = next_match(pos);
+                std::memcpy(result.data() + pos, new_bytes.data(), new_bytes.size());
+            }
+        } else {
+            result.resize(size - count * old_bytes.size() + count * new_bytes.size());
+            char* out = result.data();
+            std::size_t from = 0;
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::size_t pos = next_match(from);
+                std::memcpy(out, data + from, pos - from);
+                out += pos - from;
+                std::memcpy(out, new_bytes.data(), new_bytes.size());
+                out += new_bytes.size();
+                from = pos + old_bytes.size();
+            }
+            std::memcpy(out, data + from, size - from);
+        }
+        if (index_.known_ascii() && new_sub.index_.known_ascii()) {
+            return from_ascii(std::move(result));
+        }
+        str replaced(std::move(result));
+        if (new_sub.is_well_formed()) replaced.index_.mark_well_formed();
+        return replaced;
+    }
+
     std::string result;
     std::size_t repl_count = 0;
 
@@ -663,25 +839,67 @@ inline str str::format_map(const std::unordered_map<std::string, T>& mapping) co
 inline std::vector<str> str::split(const str& sep, std::size_t maxsplit) const {
     std::vector<str> result;
 
-    if (sep.utf8_data_.empty() && is_well_formed()) {
-        const std::string_view text(utf8_data_);
-        std::size_t i = 0;
-        std::size_t len = 0;
-        std::size_t splits = 0;
-        while (i < text.size()) {
-            while (i < text.size() && space_at(text, i, len)) i += len;
-            if (i >= text.size()) break;
-
-            const std::size_t start = i;
-            if (maxsplit != npos && splits == maxsplit) {
-                result.push_back(byte_range(start, text.size()));
-                return result;
-            }
-
-            while (i < text.size() && !space_at(text, i, len)) i += len;
-            result.push_back(byte_range(start, i));
-            ++splits;
+    // The byte ranges of the pieces wait on the stack, so that result is allocated once at its
+    // exact size (in batches past 32 pieces) instead of growing piece by piece.
+    constexpr std::size_t batch = 32;
+    struct range { std::size_t start, end; };
+    range ranges[batch];  // left uninitialized: only the first pending are read
+    std::size_t pending = 0;
+    auto flush = [&] {
+        if (result.capacity() < result.size() + pending) {
+            result.reserve(std::max(result.size() + pending, 2 * result.capacity()));
         }
+        const bool ascii = index_.known_ascii();
+        const std::string_view text(utf8_data_);
+        for (std::size_t k = 0; k < pending; ++k) {
+            str& piece = result.emplace_back(text.substr(ranges[k].start, ranges[k].end - ranges[k].start));
+            if (ascii) {
+                piece.index_.mark_ascii();
+            } else {
+                piece.index_.mark_well_formed();
+            }
+        }
+        pending = 0;
+    };
+    auto add = [&](std::size_t start, std::size_t end) {
+        if (pending == batch) flush();
+        ranges[pending++] = {start, end};
+    };
+
+    if (sep.utf8_data_.empty() && is_well_formed()) {
+        // Whitespace is found 64 bytes at a time as a bit mask (see space_mask); each change
+        // between whitespace and not is a word boundary, so the boundaries come from the mask
+        // with no branch per byte.
+        const std::string_view text(utf8_data_);
+        const std::size_t size = text.size();
+        std::size_t splits = 0;
+        std::size_t start = 0;
+        bool in_word = false;
+        bool previous_space = true;
+        std::uint64_t carry = 0;
+        for (std::size_t base = 0; base < size; base += 64) {
+            const std::uint64_t spaces = space_mask(text, base, carry);
+            std::uint64_t boundaries = spaces ^ ((spaces << 1) | (previous_space ? 1u : 0u));
+            previous_space = (spaces >> 63) != 0;
+            for (; boundaries != 0; boundaries &= boundaries - 1) {
+                const std::size_t pos = base + static_cast<std::size_t>(std::countr_zero(boundaries));
+                if (pos >= size) break;
+                if (!in_word) {
+                    if (splits == maxsplit) {
+                        add(pos, size);
+                        flush();
+                        return result;
+                    }
+                    start = pos;
+                } else {
+                    add(start, pos);
+                    ++splits;
+                }
+                in_word = !in_word;
+            }
+        }
+        if (in_word) add(start, size);
+        flush();
         return result;
     }
 
@@ -691,10 +909,11 @@ inline std::vector<str> str::split(const str& sep, std::size_t maxsplit) const {
         for (std::size_t splits = 0; maxsplit == npos || splits < maxsplit; ++splits) {
             const std::size_t pos = text.find(sep.utf8_data_, start);
             if (pos == std::string::npos) break;
-            result.push_back(byte_range(start, pos));
+            add(start, pos);
             start = pos + sep.utf8_data_.size();
         }
-        result.push_back(byte_range(start, text.size()));
+        add(start, text.size());
+        flush();
         return result;
     }
 
@@ -868,20 +1087,83 @@ inline std::pair<std::size_t, std::size_t> strip_range(const detail::code_point_
 
 } // namespace
 
-inline str str::strip(const str& chars) const {
-    const auto [left, right] = strip_range(code_points(), chars.code_points(), true, true);
-    return left == 0 && right == length() ? *this : substring(left, right);
+// Strips by bytes when the text is well-formed and chars is whitespace (matched as in
+// space_length) or ASCII (an ASCII byte is always a whole character). Returns false when the
+// code points are needed instead.
+inline bool str::strip_bytes(const str& chars, bool strip_left, bool strip_right,
+    std::size_t& left, std::size_t& right) const {
+    if (!is_well_formed()) return false;
+    const std::string_view text(utf8_data_);
+    left = 0;
+    right = text.size();
+    if (chars.utf8_data_.empty()) {
+        if (strip_left) {
+            while (left < right) {
+                const std::size_t len = space_length(text, left);
+                if (len == 0) break;
+                left += len;
+            }
+        }
+        if (strip_right) {
+            while (right > left) {
+                const std::size_t len = space_length_before(text, right);
+                if (len == 0) break;
+                right -= len;
+            }
+        }
+        return true;
+    }
+    if (!chars.is_well_formed() || !chars.index_.known_ascii()) return false;
+    std::uint64_t set[2] = {0, 0};
+    for (const char c : chars.utf8_data_) {
+        set[static_cast<unsigned char>(c) >> 6] |= std::uint64_t{1} << (c & 63);
+    }
+    auto in_set = [&](std::size_t i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        return c < 0x80 && ((set[c >> 6] >> (c & 63)) & 1) != 0;
+    };
+    if (strip_left) {
+        while (left < right && in_set(left)) ++left;
+    }
+    if (strip_right) {
+        while (right > left && in_set(right - 1)) --right;
+    }
+    return true;
 }
 
-inline str str::lstrip(const str& chars) const {
-    const auto [left, right] = strip_range(code_points(), chars.code_points(), true, false);
-    return left == 0 ? *this : substring(left, right);
+inline str str::strip_copy(const str& chars, bool strip_left, bool strip_right) const {
+    std::size_t left = 0;
+    std::size_t right = 0;
+    if (strip_bytes(chars, strip_left, strip_right, left, right)) {
+        return left == 0 && right == utf8_data_.size() ? *this : byte_range(left, right);
+    }
+    const auto cps = code_points();
+    const auto [first, last] = strip_range(cps, chars.code_points(), strip_left, strip_right);
+    return first == 0 && last == cps.size() ? *this : substring(first, last);
 }
 
-inline str str::rstrip(const str& chars) const {
-    const auto [left, right] = strip_range(code_points(), chars.code_points(), false, true);
-    return right == length() ? *this : substring(left, right);
+// Strips this (an rvalue) in place: no allocation, as Python's strip returns the same object
+// when there is nothing to strip.
+inline str str::strip_moved(const str& chars, bool strip_left, bool strip_right) {
+    std::size_t left = 0;
+    std::size_t right = 0;
+    if (!strip_bytes(chars, strip_left, strip_right, left, right)) {
+        return strip_copy(chars, strip_left, strip_right);
+    }
+    if (left != 0 || right != utf8_data_.size()) {
+        utf8_data_.erase(right);
+        utf8_data_.erase(0, left);
+        if (!index_.known_ascii()) index_.mark_well_formed();
+    }
+    return std::move(*this);
 }
+
+inline str str::strip(const str& chars) const& { return strip_copy(chars, true, true); }
+inline str str::lstrip(const str& chars) const& { return strip_copy(chars, true, false); }
+inline str str::rstrip(const str& chars) const& { return strip_copy(chars, false, true); }
+inline str str::strip(const str& chars) && { return strip_moved(chars, true, true); }
+inline str str::lstrip(const str& chars) && { return strip_moved(chars, true, false); }
+inline str str::rstrip(const str& chars) && { return strip_moved(chars, false, true); }
 
 // ===== Alignment =====
 namespace {

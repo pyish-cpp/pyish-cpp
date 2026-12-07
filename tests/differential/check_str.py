@@ -15,6 +15,17 @@ INPUTS = ["", "a", "abc", "abcab", "aaaa", "  hello  world  ", "Hello World", "h
           "abababababab", "Ab Cd-ef_gh 3rd", "\x85x\x85", "İi", "ΣΑΣ σας", "٣4", "Ⅻ", "x²",
           "²", "ª", "ᾼ ᾳ", "a\u00a0b", "\u115f", "they're bill's", "ΌΣΟΣ.Σ", "Σ", "aΣ'", "\x00\x7f\x80\u200b\U000e0001",
           "'\"\\", "ŉ ǰ ﬃ", "AbC ǅ"]
+# Every whitespace character Python knows, and lookalikes that are not (U+180E, U+200B, U+FEFF).
+WHITESPACE = "".join(chr(c) for c in range(0x110000) if chr(c).isspace())
+INPUTS += [
+    WHITESPACE + "a" + WHITESPACE + "b" + WHITESPACE,
+    "a\u180eb\u200bc\ufeffd\u2000e\u3000f\u1680g\u205fh\u202fi\x85j\xa0k",
+    " ".join(f"w{i}" for i in range(40)),  # more pieces than split batches at once
+    "ü日 " * 30,  # longer than a 64-byte block, non-ASCII
+    "Ünïcödé text — with ß and 日本語 mixed into a fairly ordinary sentence here, twice over.",
+]
+# A multi-byte space at each offset around the 64-byte block boundary.
+INPUTS += ["x" * n + sp + "y" + sp for n in range(58, 66) for sp in ("\u3000", "\xa0", "\u2028")]
 # Byte strings for str::decode: the edge cases of each sequence length, then random bytes
 # weighted toward lead and continuation bytes (fixed seed, so the inputs are stable).
 def _byte_inputs():
@@ -30,7 +41,7 @@ def _byte_inputs():
 
 
 BYTE_INPUTS = _byte_inputs()
-PATTERNS = ["", "a", "ab", "abc", ",", "😀", " ", "ß"]
+PATTERNS = ["", "a", "ab", "abc", ",", "😀", " ", "ß", "x", " \t", "xy ", "日", "\u3000 "]
 
 KNOWN_DIFFERENCES = {}
 
@@ -60,7 +71,13 @@ def expected(method, s, p):
         "endswith_from2": lambda: str(int(s.endswith(p, 2))), "split_sep": lambda: joined(s.split(p)),
         "split_sep_max1": lambda: joined(s.split(p, 1)), "rsplit_sep_max1": lambda: joined(s.rsplit(p, 1)),
         "partition": lambda: joined(s.partition(p)), "rpartition": lambda: joined(s.rpartition(p)),
-        "strip_chars": lambda: h(s.strip(p)),
+        "strip_chars": lambda: h(s.strip(p)), "lstrip": lambda: h(s.lstrip()), "rstrip": lambda: h(s.rstrip()),
+        "strip_fresh": lambda: h(s.strip()), "lstrip_fresh": lambda: h(s.lstrip()),
+        "rstrip_fresh": lambda: h(s.rstrip()), "split_fresh": lambda: joined(s.split()),
+        "slice_3_50": lambda: h(s[3:50]), "slice_3_50_fresh": lambda: h(s[3:50]),
+        "replace_upper": lambda: h(s.replace(p, p.upper())), "replace_e_acute": lambda: h(s.replace(p, "é")),
+        "replace_e_acute_max2": lambda: h(s.replace(p, "é", 2)),
+        "lstrip_chars": lambda: h(s.lstrip(p)), "rstrip_chars": lambda: h(s.rstrip(p)),
     }
     if method.startswith("decode_"):
         handler = method[len("decode_"):]

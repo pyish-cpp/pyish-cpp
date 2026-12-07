@@ -206,19 +206,22 @@ inline void append_utf8(std::uint32_t cp, std::string& out) {
 }
 
 // The code-point index of a UTF-8 string, built on first use. One word: unknown, ASCII
-// (the UTF-8 bytes are the code points, so nothing is stored), or a pointer to a table of
-// code points at the narrowest width that holds them all. Copying keeps a known-ASCII mark
-// and drops a table (rebuilt on demand); moving takes either along.
+// (the UTF-8 bytes are the code points, so nothing is stored), well-formed (validated, or
+// derived from well-formed text, but no table yet), or a pointer to a table of code points
+// at the narrowest width that holds them all. Byte-level work only needs to know the text is
+// well-formed, so it never pays for a table. Copying keeps what is known about the text and
+// drops a table (rebuilt on demand); moving takes the table along.
 class str_index {
 public:
     str_index() noexcept = default;
-    str_index(const str_index& other) noexcept : word_(other.word_ == ascii_tag ? ascii_tag : 0) {}
+    str_index(const str_index& other) noexcept : word_(other.copied_word()) {}
     str_index(str_index&& other) noexcept : word_(std::exchange(other.word_, 0)) {}
 
     str_index& operator=(const str_index& other) noexcept {
         if (this != &other) {
+            const std::uintptr_t word = other.copied_word();
             reset();
-            word_ = other.word_ == ascii_tag ? ascii_tag : 0;
+            word_ = word;
         }
         return *this;
     }
@@ -239,6 +242,12 @@ public:
         word_ = ascii_tag;
     }
 
+    // For text the caller knows is well-formed UTF-8 (e.g. a byte range of well-formed text).
+    void mark_well_formed() noexcept {
+        reset();
+        word_ = well_formed_tag;
+    }
+
     [[nodiscard]] bool known_ascii() const noexcept { return word_ == ascii_tag; }
 
     [[nodiscard]] bool is_ascii(std::string_view utf8) const {
@@ -248,9 +257,18 @@ public:
 
     // Whether the bytes are well-formed UTF-8. Then a byte-level match of one well-formed
     // string in another falls on code point boundaries, so such work can copy byte ranges.
+    // Validating is much cheaper than building the table, so an unknown string is only
+    // validated here; a table is built only if the text is ill-formed.
     [[nodiscard]] bool is_well_formed(std::string_view utf8) const {
-        ensure(utf8);
-        return word_ == ascii_tag || reinterpret_cast<const table*>(word_)->well_formed;
+        if (word_ == 0) {
+            bool ascii = false;
+            if (find_invalid_utf8(utf8, ascii) == static_cast<std::size_t>(-1)) {
+                word_ = ascii ? ascii_tag : well_formed_tag;
+                return true;
+            }
+            ensure(utf8);
+        }
+        return word_ <= well_formed_tag || reinterpret_cast<const table*>(word_)->well_formed;
     }
 
     [[nodiscard]] code_point_view view(std::string_view utf8) const {
@@ -272,6 +290,14 @@ private:
     static_assert(sizeof(table) % alignof(char32_t) == 0);
 
     static constexpr std::uintptr_t ascii_tag = 1;
+    static constexpr std::uintptr_t well_formed_tag = 2;  // tables are at least 4-aligned
+
+    [[nodiscard]] bool has_table() const noexcept { return word_ > well_formed_tag; }
+
+    [[nodiscard]] std::uintptr_t copied_word() const noexcept {
+        if (!has_table()) return word_;
+        return reinterpret_cast<const table*>(word_)->well_formed ? well_formed_tag : 0;
+    }
 
     template<typename Unit>
     static table* make_table(std::string_view utf8, std::size_t count) {
@@ -283,7 +309,7 @@ private:
     }
 
     void ensure(std::string_view utf8) const {
-        if (word_ != 0) return;
+        if (word_ == ascii_tag || has_table()) return;
         if (detail::is_ascii(utf8)) {
             word_ = ascii_tag;
             return;
@@ -309,7 +335,7 @@ private:
     }
 
     void reset() noexcept {
-        if (word_ != 0 && word_ != ascii_tag) {
+        if (has_table()) {
             ::operator delete(reinterpret_cast<table*>(word_));
         }
         word_ = 0;

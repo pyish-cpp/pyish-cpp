@@ -92,6 +92,15 @@ int main(int argc, char** argv) {
         emit("splitlines", i, 0, [&] { return list(s.splitlines()); });
         emit("splitlines_keepends", i, 0, [&] { return list(s.splitlines(true)); });
         emit("strip", i, 0, [&] { return hex(s.strip()); });
+        emit("lstrip", i, 0, [&] { return hex(s.lstrip()); });
+        emit("rstrip", i, 0, [&] { return hex(s.rstrip()); });
+        // Fresh strs (no index state yet), and rvalues, which strip in place.
+        emit("strip_fresh", i, 0, [&] { return hex(str(inputs[i]).strip()); });
+        emit("lstrip_fresh", i, 0, [&] { return hex(str(inputs[i]).lstrip()); });
+        emit("rstrip_fresh", i, 0, [&] { return hex(str(inputs[i]).rstrip()); });
+        emit("split_fresh", i, 0, [&] { return list(str(inputs[i]).split()); });
+        emit("slice_3_50_fresh", i, 0, [&] { return hex(str(inputs[i]).slice(3, 50)); });
+        emit("slice_3_50", i, 0, [&] { return hex(s.slice(3, 50)); });
         emit("expandtabs4", i, 0, [&] { return hex(s.expandtabs(4)); });
         emit("zfill6", i, 0, [&] { return hex(s.zfill(6)); });
         emit("center7", i, 0, [&] { return hex(s.center(7)); });
@@ -120,6 +129,9 @@ int main(int argc, char** argv) {
             emit("count", i, j, [&] { return std::to_string(s.count(p)); });
             emit("replace", i, j, [&] { return hex(s.replace(p, str("<>"))); });
             emit("replace_max1", i, j, [&] { return hex(s.replace(p, str("#"), 1)); });
+            emit("replace_upper", i, j, [&] { return hex(s.replace(p, p.upper())); });
+            emit("replace_e_acute", i, j, [&] { return hex(s.replace(p, str("\u00e9"))); });
+            emit("replace_e_acute_max2", i, j, [&] { return hex(s.replace(p, str("\u00e9"), 2)); });
             emit("startswith", i, j, [&] { return flag(s.startswith(p)); });
             emit("startswith_from1", i, j, [&] { return flag(s.startswith(p, 1)); });
             emit("endswith", i, j, [&] { return flag(s.endswith(p)); });
@@ -131,6 +143,8 @@ int main(int argc, char** argv) {
                 emit("partition", i, j, [&] { return list(s.partition(p)); });
                 emit("rpartition", i, j, [&] { return list(s.rpartition(p)); });
                 emit("strip_chars", i, j, [&] { return hex(s.strip(p)); });
+                emit("lstrip_chars", i, j, [&] { return hex(s.lstrip(p)); });
+                emit("rstrip_chars", i, j, [&] { return hex(str(inputs[i]).rstrip(p)); });
             }
         }
     }

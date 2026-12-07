@@ -363,3 +363,42 @@ TEST(StrTest, CopiesAndMovesKeepTheirOwnIndex) {
     EXPECT_EQ(assigned.length(), 13u);
     EXPECT_EQ(original.char_at(1), 0x672Cu);
 }
+
+TEST(StrTest, PiecesOfWellFormedTextIndexLazily) {
+    // Pieces of non-ASCII text are known to be well-formed but may themselves be ASCII.
+    const str text("über ascii 日本　tail end");
+    const auto words = text.split();
+    ASSERT_EQ(words.size(), 5u);
+    EXPECT_EQ(words[1].utf8(), "ascii");
+    EXPECT_EQ(words[1].length(), 5u);
+    EXPECT_EQ(words[1].upper().utf8(), "ASCII");
+    EXPECT_EQ(words[2].length(), 2u);
+    EXPECT_EQ(words[2].char_at(1), 0x672Cu);
+    EXPECT_EQ(words[3].utf8(), "tail");
+    EXPECT_EQ(text.slice(1, 4).utf8(), "ber");
+    EXPECT_EQ(text.slice(1, 4).length(), 3u);
+
+    // A copy keeps "well-formed" but not the table; both still index correctly.
+    const str copy = words[2];
+    EXPECT_EQ(copy.char_at(0), 0x65E5u);
+    str assigned("x");
+    assigned = copy;
+    assigned = assigned;
+    EXPECT_EQ(assigned.length(), 2u);
+}
+
+TEST(StrTest, StripOnTemporariesWorksInPlace) {
+    EXPECT_EQ(str("　 hi  ").strip().utf8(), "hi");
+    EXPECT_EQ(str("　 hi  ").lstrip().utf8(), "hi  ");
+    EXPECT_EQ(str("　 hi  ").rstrip().utf8(), "　 hi");
+    EXPECT_EQ(str("xxhixx").strip(str("x")).utf8(), "hi");
+    EXPECT_EQ(str("éhié").strip(str("é")).utf8(), "hi");  // non-ASCII chars
+    const str stripped = str("  日本  ").strip();
+    EXPECT_EQ(stripped.length(), 2u);
+    EXPECT_EQ(stripped.char_at(1), 0x672Cu);
+
+    // Ill-formed text strips by code points, its bad bytes reading as U+FFFD.
+    const str ill(std::string(" \xFF ", 3));
+    EXPECT_EQ(ill.strip().utf8(), "�");
+    EXPECT_EQ(str(std::string(" \xFF ", 3)).strip().utf8(), "�");
+}

@@ -96,9 +96,13 @@ public:
     static str join(const std::vector<str>& parts, const str& sep = str());
 
     // Whitespace
-    str strip(const str& chars = str()) const;
-    str lstrip(const str& chars = str()) const;
-    str rstrip(const str& chars = str()) const;
+    // On an rvalue these strip in place instead of copying.
+    str strip(const str& chars = str()) const&;
+    str lstrip(const str& chars = str()) const&;
+    str rstrip(const str& chars = str()) const&;
+    str strip(const str& chars = str()) &&;
+    str lstrip(const str& chars = str()) &&;
+    str rstrip(const str& chars = str()) &&;
 
     // Alignment
     str center(std::size_t width, code_point fillchar = ' ') const;
@@ -162,6 +166,10 @@ private:
     str byte_range(std::size_t start, std::size_t end) const;
     // This str with a whole-string case mapping from detail/unicode.h applied.
     str map_case(std::string (*mapping)(std::string_view)) const;
+    bool strip_bytes(const str& chars, bool strip_left, bool strip_right,
+        std::size_t& left, std::size_t& right) const;
+    str strip_copy(const str& chars, bool strip_left, bool strip_right) const;
+    str strip_moved(const str& chars, bool strip_left, bool strip_right);
     // A str from bytes the caller knows are ASCII.
     static str from_ascii(std::string bytes);
 };
