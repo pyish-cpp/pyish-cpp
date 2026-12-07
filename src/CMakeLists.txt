@@ -1,8 +1,9 @@
-# The pyish core: mostly header-only, plus the Unicode tables and the code that reads them,
-# compiled once here instead of in every file that includes pyish.h.
+# The pyish core: mostly header-only, plus the Unicode tables and the code that reads them, and
+# io (files, print, input), compiled once here instead of in every file that includes pyish.h.
 add_library(pyish SHARED
     unicode.cpp
     unicode_tables.cpp
+    io.cpp
 )
 target_include_directories(pyish PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_compile_features(pyish PUBLIC cxx_std_20)

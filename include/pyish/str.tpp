@@ -1409,6 +1409,48 @@ inline std::unordered_map<code_point, std::optional<code_point>> str::maketrans(
 // ===== Encoding =====
 namespace detail {
 
+// For pyish code that builds strs from bytes it has already checked (e.g. io's line reader),
+// so they never check again.
+struct str_access {
+    static str from_ascii(std::string bytes) { return str::from_ascii(std::move(bytes)); }
+    static str from_well_formed(std::string bytes) {
+        str result(std::move(bytes));
+        result.index_.mark_well_formed();
+        return result;
+    }
+    static bool known_ascii(const str& s) noexcept { return s.index_.known_ascii(); }
+    // Rewrites s in place (reusing its buffer): bytes() forgets what was known about the old
+    // text; then mark() records what the caller knows of the new.
+    static std::string& bytes(str& s) noexcept {
+        s.index_ = str_index();
+        return s.utf8_data_;
+    }
+    static void mark(str& s, bool ascii) noexcept {
+        if (ascii) {
+            s.index_.mark_ascii();
+        } else {
+            s.index_.mark_well_formed();
+        }
+    }
+    static bool is_well_formed(const str& s) { return s.is_well_formed(); }
+};
+
+// The number of code points in well-formed UTF-8: its non-continuation bytes, eight at a time.
+inline std::size_t count_code_points(std::string_view utf8) noexcept {
+    const char* p = utf8.data();
+    std::size_t n = utf8.size();
+    std::size_t continuations = 0;
+    for (; n >= 8; p += 8, n -= 8) {
+        std::uint64_t word;
+        std::memcpy(&word, p, 8);
+        continuations += static_cast<std::size_t>(std::popcount(word & ~(word << 1) & 0x8080808080808080ULL));
+    }
+    for (; n > 0; ++p, --n) {
+        continuations += (static_cast<unsigned char>(*p) & 0xC0) == 0x80;
+    }
+    return utf8.size() - continuations;
+}
+
 // The codec an encoding name selects, by Python's spelling rules (case, '-', '_' and spaces do
 // not matter) and its usual aliases; nullopt for a codec pyish lacks.
 inline std::optional<codec> lookup_codec(std::string_view encoding) {

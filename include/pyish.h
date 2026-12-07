@@ -15,6 +15,7 @@
 
 #include "pyish/builtins.h"   // defines object<Derived> implementation
 #include "pyish/runtime.h"
+#include "pyish/io.h"        // open, print, input, sys.stdout
 #include "pyish/collections/abc/immutable_sequence.h"
 #include "pyish/collections/abc/mutable_sequence.h"
 

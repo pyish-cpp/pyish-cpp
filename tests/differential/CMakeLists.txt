@@ -21,6 +21,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_float.py
                 $<TARGET_FILE:differential_float_harness>)
 
+    add_executable(differential_io_harness io_harness.cpp)
+    target_link_libraries(differential_io_harness PRIVATE pyish)
+    add_test(NAME differential_io
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_io.py
+                $<TARGET_FILE:differential_io_harness>)
+
     add_executable(differential_unicode_harness unicode_harness.cpp)
     target_link_libraries(differential_unicode_harness PRIVATE pyish)
     add_test(NAME differential_unicode

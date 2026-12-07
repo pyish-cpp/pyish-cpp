@@ -17,6 +17,7 @@ namespace pyish {
 
 using code_point = uint32_t;
 class AnyIterator;
+namespace detail { struct str_access; }
 
 class str : public object<str> {
 public:
@@ -154,6 +155,8 @@ public:
     AnyIterator __iter__() const;
 
 private:
+    friend struct detail::str_access;
+
     // UTF-8 is the canonical form; index_ is the code-point index, built on first use (see
     // detail/str_index.h). ASCII strings need no index: their bytes are their code points.
     std::string utf8_data_;

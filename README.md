@@ -29,6 +29,7 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - `Range` and `Slice`
 - Type-erased `AnyObject` and `AnyIterator`
 - Builtin-style helpers like `repr`, `len`, `hash`, `iter`, `next`, `sorted`, `reversed`, `enumerate`, `zip`
+- `io`: `open` for text and binary files, `print`, `input`, and `sys.stdin` / `stdout` / `stderr`
 - An `itertools` module under `modules/itertools`
 - A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
 
@@ -84,6 +85,25 @@ Parsed JSON becomes ordinary `pyish` values, so it can be inspected and modified
 
 On a 452 KB benchmark document, `loads` takes about 1.0 ms and `dumps` about 0.4 ms in a Release build, roughly 3x and 8x faster than CPython's `json` (`modules/json/benchmarks`).
 
+## Files and printing
+
+```cpp
+auto f = open("data.txt");                  // text: str in and out
+for (const str& line : f) {
+    print(line.strip(), kw::end = "");      // Python's keyword arguments are in pyish::kw
+}
+
+auto out = open("out.txt", "w", -1, "latin-1");   // open(file, mode, buffering, encoding,
+out.write(str("café\n"));                         //      errors, newline, closefd)
+
+auto image = open<Bytes>("logo.png");       // binary: Bytes in and out
+Bytes header = image.read(8);
+```
+
+`open` takes Python's modes, encodings (`utf-8`, `ascii`, `latin-1`), error handlers and newline modes, and raises Python's exceptions with Python's messages (`FileNotFoundError: [Errno 2] No such file or directory: 'x'`). Because C++ needs one return type per call, text and binary files are told apart by type: `open(...)` returns a text file, `open<Bytes>(...)` a binary one. Files close when they go out of scope. `print` writes `str()` of its arguments to `sys::stdout_()` by default (the `_` because `stdout` is a C macro).
+
+Reading checks the bytes once as they arrive, and each line is copied out already known to be ASCII or well-formed UTF-8, so `str` methods on it never check it again. Iterating lines, `read()`, `readlines()`, writing and `print` are all faster than CPython 3.14 on a 21 MB file, from 1.1x (`readlines()`) to 4x (`print`) (`tests/benchmarks/io.b.cpp`, `python_io.py`). `tests/differential/check_io.py` reads and writes random files, with ill-formed bytes and every kind of newline, through every codec, handler and newline mode with tiny buffers, and compares each result with CPython.
+
 ## Attributes
 
 A type gets Python-style dynamic attributes by declaring a `__dict__` member, as a Python class instance has one and an `int` does not:
@@ -122,9 +142,9 @@ cd build
 ctest --output-on-failure
 ```
 
-`build/tests/benchmarks/str_benchmarks` times common `str` operations (`tests/benchmarks/python_str.py` times the same in CPython), and `build/modules/json/benchmarks/json_benchmarks` the json module.
+`build/tests/benchmarks/str_benchmarks` times common `str` operations and `io_benchmarks` file reading and writing (`tests/benchmarks/python_str.py` and `python_io.py` time the same in CPython), and `build/modules/json/benchmarks/json_benchmarks` the json module.
 
-The differential tests in `tests/differential` run `Int` arithmetic and `str` methods on many inputs and compare every result with CPython. `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
+The differential tests in `tests/differential` run `Int` arithmetic, `str` methods and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython. `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
 ## Project Layout
 
