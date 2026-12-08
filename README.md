@@ -32,6 +32,7 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - `io`: `open` for text and binary files, `print`, `input`, and `sys.stdin` / `stdout` / `stderr`
 - An `itertools` module under `modules/itertools`
 - A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
+- A `time` module under `modules/time` (`#include <pyish/time.h>`): clocks, `struct_time`, `gmtime` / `localtime` / `mktime`, `strftime`, `asctime` / `ctime` and the local time zone, compared with CPython across time zones
 
 `str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`). Methods that work on bytes (split, strip, replace, slicing) only need to know the text is well-formed, which is checked once and cached, so they never build the table.
 
