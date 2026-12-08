@@ -79,3 +79,10 @@ TEST(JsonModuleTest, BigNumbersAreExactAndRoundTrip) {
     EXPECT_TRUE(std::isinf(pyish::json::loads("1e400").as<Float>().value()));
     EXPECT_TRUE(std::isinf(pyish::json::loads("-1e400").as<Float>().value()));
 }
+
+TEST(JsonModuleTest, NonFiniteFloatsAsPython) {
+    // json.dumps(allow_nan=True), Python's default, and json.loads accept JavaScript's names.
+    EXPECT_EQ(pyish::json::dumps(pyish::json::loads("[NaN, Infinity, -Infinity]")).utf8(), "[NaN,Infinity,-Infinity]");
+    EXPECT_TRUE(std::isnan(pyish::json::loads("NaN").as<Float>().value()));
+    EXPECT_EQ(pyish::json::loads("-Infinity").as<Float>().value(), -INFINITY);
+}

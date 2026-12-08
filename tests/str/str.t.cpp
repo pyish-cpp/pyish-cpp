@@ -136,7 +136,7 @@ TEST(StrTest, ReplaceSplitAndJoin) {
 
     auto rwords = str("  a  b c  ").rsplit(str(), 1);
     ASSERT_EQ(rwords.size(), 2u);
-    EXPECT_EQ(rwords[0].utf8(), "a  b");
+    EXPECT_EQ(rwords[0].utf8(), "  a  b");
     EXPECT_EQ(rwords[1].utf8(), "c");
 
     auto explicit_rsplit = str("a,b,c").rsplit(",", 1);
@@ -251,7 +251,7 @@ TEST(StrTest, StartswithEndswithAndTranslate) {
 TEST(StrTest, EncodeDecode) {
     str hello("Hello, 世界!");
     EXPECT_EQ(hello.encode(), std::string("Hello, 世界!"));
-    EXPECT_THROW((void)hello.encode("utf-16"), UnicodeError);
+    EXPECT_THROW((void)hello.encode("utf-16"), LookupError);
     EXPECT_EQ(str::decode("Hello, 世界!").utf8(), "Hello, 世界!");
 }
 
@@ -277,4 +277,140 @@ TEST(StrTest, IsAlphaAcceptsEveryLetterCategory) {
     EXPECT_TRUE(str("\xC4\xB0stanbul").isalpha());  // İstanbul (uppercase dotted I)
     EXPECT_TRUE(str("\xC7\x85").isalpha());          // ǅ (titlecase)
     EXPECT_FALSE(str("Hello World").isalpha());
+}
+
+TEST(StrTest, StorageWidths) {
+    // ASCII, Latin-1, BMP and astral strings are indexed at 1, 1, 2 and 4 bytes per code point.
+    const str ascii("hello");
+    const str latin1("caf\u00e9 \u00df");
+    const str bmp("\u65e5\u672c\u8a9e x");
+    const str astral("a\U0001F600b");
+
+    EXPECT_EQ(ascii.length(), 5u);
+    EXPECT_EQ(latin1.length(), 6u);
+    EXPECT_EQ(latin1.char_at(3), 0xE9u);
+    EXPECT_EQ(bmp.length(), 5u);
+    EXPECT_EQ(bmp.char_at(1), 0x672Cu);
+    EXPECT_EQ(astral.length(), 3u);
+    EXPECT_EQ(astral.char_at(1), 0x1F600u);
+    EXPECT_EQ(astral.slice(1, 2).utf8(), "\U0001F600");
+    EXPECT_EQ(astral.reverse().utf8(), "b\U0001F600a");
+    EXPECT_EQ(bmp.find(str("x")), 4u);
+    EXPECT_EQ(latin1.upper().utf8(), "CAF\u00c9 SS");
+}
+
+TEST(StrTest, IllFormedUtf8ReadsAsReplacementCharacters) {
+    // Each maximal ill-formed subpart reads as one U+FFFD, as with ICU and Python's "replace".
+    const str truncated(std::string("a\xE2\x82z", 4));  // a 3-byte sequence cut short
+    EXPECT_EQ(truncated.length(), 3u);
+    EXPECT_EQ(truncated.char_at(1), 0xFFFDu);
+
+    const str surrogate(std::string("\xED\xA0\x80", 3));  // an encoded surrogate: 3 subparts
+    EXPECT_EQ(surrogate.length(), 3u);
+
+    EXPECT_EQ(str(std::vector<code_point>{'a', 0xD800, 'b'}).utf8(), "a\uFFFDb");
+
+    // Ill-formed text takes the code point paths, so results read the bad bytes as U+FFFD,
+    // while well-formed non-ASCII text is split and replaced as bytes.
+    const str bad(std::string("x\xFF y,\xC3\xA9", 7));
+    const auto words = bad.split();
+    ASSERT_EQ(words.size(), 2u);
+    EXPECT_EQ(words[0].utf8(), "x\uFFFD");
+    EXPECT_EQ(bad.split(str(",")).at(1).utf8(), "\u00e9");
+    EXPECT_EQ(bad.replace(str("y"), str("Y")).utf8(), "x\uFFFD Y,\u00e9");
+    EXPECT_EQ(bad.upper().utf8(), "X\uFFFD Y,\u00c9");
+    EXPECT_EQ(str("caf\u00e9 \u00e9t\u00e9").split().at(1).utf8(), "\u00e9t\u00e9");
+    EXPECT_EQ(str("\u00e9\u00e9\u00e9").rsplit(str("\u00e9"), 1).at(0).utf8(), "\u00e9\u00e9");
+    EXPECT_THROW(str(std::vector<code_point>{0x110000}), UnicodeError);
+}
+
+TEST(StrTest, DecodeErrorHandlers) {
+    const std::string bytes("ok\xFF\xE2\x82!", 6);
+    EXPECT_THROW(str::decode(bytes), UnicodeDecodeError);
+    EXPECT_EQ(str::decode(bytes, "utf-8", "replace").utf8(), "ok\uFFFD\uFFFD!");
+    EXPECT_EQ(str::decode(bytes, "utf-8", "ignore").utf8(), "ok!");
+    EXPECT_EQ(str::decode("plain ascii").length(), 11u);
+    // As in Python, an unknown handler is only an error when there is an error to handle.
+    EXPECT_EQ(str::decode("\u00e9", "utf-8", "bogus").utf8(), "\u00e9");
+    EXPECT_THROW(str::decode(bytes, "utf-8", "bogus"), LookupError);
+    EXPECT_THROW(str::decode("x", "latin-9"), LookupError);
+    EXPECT_EQ(str::decode("x", "UTF_8").utf8(), "x");
+    EXPECT_EQ(str::decode(bytes, "utf-8", "backslashreplace").utf8(), "ok\\xff\\xe2\\x82!");
+    try {
+        (void)str::decode(bytes);
+        FAIL() << "expected UnicodeDecodeError";
+    } catch (const UnicodeDecodeError& error) {
+        EXPECT_STREQ(error.what(), "'utf-8' codec can't decode byte 0xff in position 2: invalid start byte");
+    }
+}
+
+TEST(StrTest, CopiesAndMovesKeepTheirOwnIndex) {
+    str original("\u65e5\u672c\u8a9e");
+    EXPECT_EQ(original.length(), 3u);  // builds the index
+
+    str copy = original;
+    EXPECT_EQ(copy.length(), 3u);
+    EXPECT_EQ(copy.char_at(2), 0x8A9Eu);
+
+    str moved = std::move(copy);
+    EXPECT_EQ(moved.char_at(0), 0x65E5u);
+
+    str assigned("ascii");
+    EXPECT_EQ(assigned.length(), 5u);
+    assigned = original;
+    EXPECT_EQ(assigned.length(), 3u);
+    assigned = str("back to ascii");
+    EXPECT_EQ(assigned.length(), 13u);
+    EXPECT_EQ(original.char_at(1), 0x672Cu);
+}
+
+TEST(StrTest, PiecesOfWellFormedTextIndexLazily) {
+    // Pieces of non-ASCII text are known to be well-formed but may themselves be ASCII.
+    const str text("über ascii 日本　tail end");
+    const auto words = text.split();
+    ASSERT_EQ(words.size(), 5u);
+    EXPECT_EQ(words[1].utf8(), "ascii");
+    EXPECT_EQ(words[1].length(), 5u);
+    EXPECT_EQ(words[1].upper().utf8(), "ASCII");
+    EXPECT_EQ(words[2].length(), 2u);
+    EXPECT_EQ(words[2].char_at(1), 0x672Cu);
+    EXPECT_EQ(words[3].utf8(), "tail");
+    EXPECT_EQ(text.slice(1, 4).utf8(), "ber");
+    EXPECT_EQ(text.slice(1, 4).length(), 3u);
+
+    // A copy keeps "well-formed" but not the table; both still index correctly.
+    const str copy = words[2];
+    EXPECT_EQ(copy.char_at(0), 0x65E5u);
+    str assigned("x");
+    assigned = copy;
+    assigned = assigned;
+    EXPECT_EQ(assigned.length(), 2u);
+}
+
+TEST(StrTest, StripOnTemporariesWorksInPlace) {
+    EXPECT_EQ(str("　 hi  ").strip().utf8(), "hi");
+    EXPECT_EQ(str("　 hi  ").lstrip().utf8(), "hi  ");
+    EXPECT_EQ(str("　 hi  ").rstrip().utf8(), "　 hi");
+    EXPECT_EQ(str("xxhixx").strip(str("x")).utf8(), "hi");
+    EXPECT_EQ(str("éhié").strip(str("é")).utf8(), "hi");  // non-ASCII chars
+    const str stripped = str("  日本  ").strip();
+    EXPECT_EQ(stripped.length(), 2u);
+    EXPECT_EQ(stripped.char_at(1), 0x672Cu);
+
+    // Ill-formed text strips by code points, its bad bytes reading as U+FFFD.
+    const str ill(std::string(" \xFF ", 3));
+    EXPECT_EQ(ill.strip().utf8(), "�");
+    EXPECT_EQ(str(std::string(" \xFF ", 3)).strip().utf8(), "�");
+}
+
+TEST(StrTest, PercentFormatting) {
+    EXPECT_EQ((str("%d rows") % 5).utf8(), "5 rows");
+    EXPECT_EQ((str("%s=%r, %.2f") % Tuple{"key", Int(7), 3.14159}).utf8(), "key=7, 3.14");
+    Dict values;
+    values.set(str("name"), AnyObject(str("pyish")));
+    EXPECT_EQ((str("hello %(name)s") % values).utf8(), "hello pyish");
+    EXPECT_EQ((str("%5.1f%%") % 2.25).utf8(), "  2.2%");
+    EXPECT_EQ(str("%x").__mod__(Int(255)).utf8(), "ff");
+    EXPECT_THROW((void)(str("%s %s") % 1), TypeError);
+    EXPECT_THROW((void)(str("%(missing)s") % values), KeyError);
 }

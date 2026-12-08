@@ -14,6 +14,32 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME differential_str
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_str.py
                 $<TARGET_FILE:differential_str_harness>)
+
+    add_executable(differential_format_harness format_harness.cpp)
+    target_link_libraries(differential_format_harness PRIVATE json)
+    add_test(NAME differential_format
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_format.py
+                $<TARGET_FILE:differential_format_harness>)
+
+    add_executable(differential_float_harness float_harness.cpp)
+    target_link_libraries(differential_float_harness PRIVATE pyish)
+    add_test(NAME differential_float
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_float.py
+                $<TARGET_FILE:differential_float_harness>)
+
+    add_executable(differential_io_harness io_harness.cpp)
+    target_link_libraries(differential_io_harness PRIVATE pyish)
+    add_test(NAME differential_io
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_io.py
+                $<TARGET_FILE:differential_io_harness>)
+
+    add_executable(differential_unicode_harness unicode_harness.cpp)
+    target_link_libraries(differential_unicode_harness PRIVATE pyish)
+    add_test(NAME differential_unicode
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_unicode.py
+                $<TARGET_FILE:differential_unicode_harness>)
+    # Skipped, not failed, when the Python's Unicode version differs from the tables'.
+    set_tests_properties(differential_unicode PROPERTIES SKIP_RETURN_CODE 77)
 else()
     message(STATUS "Python 3 not found: skipping differential tests")
 endif()

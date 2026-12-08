@@ -90,8 +90,8 @@ inline Bytes Bytes::__getitem__(const Slice& slice) const {
     return Bytes(std::move(result));
 }
 
-inline str Bytes::decode() const {
-    return str(std::string(bytes_.begin(), bytes_.end()));
+inline str Bytes::decode(std::string_view encoding, std::string_view errors) const {
+    return str::decode(std::string_view(reinterpret_cast<const char*>(bytes_.data()), bytes_.size()), encoding, errors);
 }
 
 inline std::string Bytes::to_string() const {
@@ -271,8 +271,8 @@ inline Int ByteArray::pop(const Int& index) {
     return result;
 }
 
-inline str ByteArray::decode() const {
-    return str(std::string(bytes_.begin(), bytes_.end()));
+inline str ByteArray::decode(std::string_view encoding, std::string_view errors) const {
+    return str::decode(std::string_view(reinterpret_cast<const char*>(bytes_.data()), bytes_.size()), encoding, errors);
 }
 
 inline std::string ByteArray::to_string() const {

@@ -1,6 +1,6 @@
 #include "pyish/builtins/float.h"
+#include <charconv>
 #include <cmath>
-#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +18,9 @@ inline std::string trim_float_literal(std::string s) {
     return s.substr(start, end - start + 1);
 }
 
+// Python's repr(float): the fewest digits that read back as the same double, in exponent
+// form when the decimal point would be more than 16 digits right of the first digit or 4 or
+// more left of it ("1e+16", "1e-05"), else positional with at least ".0".
 inline std::string format_float_value(double value) {
     if (std::isnan(value)) {
         return "nan";
@@ -26,14 +29,44 @@ inline std::string format_float_value(double value) {
         return std::signbit(value) ? "-inf" : "inf";
     }
 
-    std::ostringstream oss;
-    oss << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
-    std::string result = oss.str();
-
-    if (result.find_first_of(".eE") == std::string::npos) {
-        result += ".0";
+    char buffer[32];
+    const auto written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
+    std::string_view scientific(buffer, static_cast<std::size_t>(written.ptr - buffer));  // "-1.25e+16"
+    std::string result;
+    if (scientific.front() == '-') {
+        result += '-';
+        scientific.remove_prefix(1);
     }
+    const std::size_t e = scientific.find('e');
+    std::string digits(1, scientific[0]);
+    if (e > 1) digits.append(scientific.substr(2, e - 2));
+    int exponent = 0;
+    std::from_chars(scientific.data() + e + (scientific[e + 1] == '+' ? 2 : 1), scientific.data() + scientific.size(), exponent);
+    const int point = exponent + 1;  // digits are 0.d1d2... times 10**point
 
+    if (point > 16 || point <= -4) {
+        result += digits[0];
+        if (digits.size() > 1) {
+            result += '.';
+            result.append(digits, 1, std::string::npos);
+        }
+        result += exponent < 0 ? "e-" : "e+";
+        const int magnitude = exponent < 0 ? -exponent : exponent;
+        if (magnitude < 10) result += '0';
+        result += std::to_string(magnitude);
+    } else if (point <= 0) {
+        result += "0.";
+        result.append(static_cast<std::size_t>(-point), '0');
+        result += digits;
+    } else if (static_cast<std::size_t>(point) >= digits.size()) {
+        result += digits;
+        result.append(static_cast<std::size_t>(point) - digits.size(), '0');
+        result += ".0";
+    } else {
+        result.append(digits, 0, static_cast<std::size_t>(point));
+        result += '.';
+        result.append(digits, static_cast<std::size_t>(point), std::string::npos);
+    }
     return result;
 }
 

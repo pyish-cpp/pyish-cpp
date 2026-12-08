@@ -3,7 +3,7 @@
 #define PYISH_STR_H
 
 #include "pyish/exceptions.h"
-#include "pyish/detail/box.h"
+#include "pyish/detail/str_index.h"
 #include <string>
 #include <vector>
 #include <optional>
@@ -17,6 +17,9 @@ namespace pyish {
 
 using code_point = uint32_t;
 class AnyIterator;
+class AnyObject;
+class Tuple;
+namespace detail { struct str_access; }
 
 class str : public object<str> {
 public:
@@ -51,6 +54,11 @@ public:
 
     // Basic operations
     str operator+(const str& other) const;
+    // Python's printf-style formatting: "%d rows" % n, "%s=%r" % Tuple{k, v},
+    // "%(name)s" % dict. Compiled into libpyish (src/str_format.cpp).
+    str operator%(const AnyObject& args) const;
+    str operator%(const Tuple& args) const;
+    str __mod__(const AnyObject& args) const;
     bool operator==(const str& other) const;
     bool operator!=(const str& other) const;
     bool operator<(const str& other) const;
@@ -96,9 +104,13 @@ public:
     static str join(const std::vector<str>& parts, const str& sep = str());
 
     // Whitespace
-    str strip(const str& chars = str()) const;
-    str lstrip(const str& chars = str()) const;
-    str rstrip(const str& chars = str()) const;
+    // On an rvalue these strip in place instead of copying.
+    str strip(const str& chars = str()) const&;
+    str lstrip(const str& chars = str()) const&;
+    str rstrip(const str& chars = str()) const&;
+    str strip(const str& chars = str()) &&;
+    str lstrip(const str& chars = str()) &&;
+    str rstrip(const str& chars = str()) &&;
 
     // Alignment
     str center(std::size_t width, code_point fillchar = ' ') const;
@@ -132,7 +144,8 @@ public:
 
     // Encoding (UTF-8 only for now)
     std::string encode(const std::string& encoding = "utf-8", const std::string& errors = "strict") const;
-    static str decode(const std::string& bytes, const std::string& encoding = "utf-8", const std::string& errors = "strict");
+    // errors: "strict" (raise UnicodeDecodeError), "replace", "ignore" or "backslashreplace".
+    static str decode(std::string_view bytes, std::string_view encoding = "utf-8", std::string_view errors = "strict");
     str expandtabs(std::size_t tabsize = 8) const;
 
     // ——— CRTP special methods (Python-style __*__ names) ———
@@ -149,11 +162,35 @@ public:
     AnyIterator __iter__() const;
 
 private:
-    std::string utf8_data_;
-    mutable detail::cache_box<std::vector<code_point>> cached_code_points;
+    friend struct detail::str_access;
 
-    const std::vector<code_point>& get_code_points() const;
+    // UTF-8 is the canonical form; index_ is the code-point index, built on first use (see
+    // detail/str_index.h). ASCII strings need no index: their bytes are their code points.
+    std::string utf8_data_;
+    detail::str_index index_;
+
+    detail::code_point_view code_points() const { return index_.view(utf8_data_); }
+    bool is_ascii() const { return index_.is_ascii(utf8_data_); }
+    bool is_well_formed() const { return index_.is_well_formed(utf8_data_); }
+    // A str from a byte range of this one (well-formed, so the range is too); ASCII if this is.
+    str byte_range(std::size_t start, std::size_t end) const;
+    // This str with a whole-string case mapping from detail/unicode.h applied.
+    str map_case(std::string (*mapping)(std::string_view)) const;
+    bool strip_bytes(const str& chars, bool strip_left, bool strip_right,
+        std::size_t& left, std::size_t& right) const;
+    str strip_copy(const str& chars, bool strip_left, bool strip_right) const;
+    str strip_moved(const str& chars, bool strip_left, bool strip_right);
+    // A str from bytes the caller knows are ASCII.
+    static str from_ascii(std::string bytes);
 };
+
+namespace detail {
+// format % mapping where lookup(context, key, value) fills value and returns true, or returns
+// false for a missing key (KeyError): Python's "%(name)s" % record.__dict__ without building
+// a dict. In libpyish (src/str_format.cpp).
+using format_lookup = bool (*)(const void* context, std::string_view key, AnyObject& value);
+str percent_format(std::string_view format, format_lookup lookup, const void* context);
+} // namespace detail
 
 } // namespace pyish
 

@@ -174,8 +174,6 @@ auto globals(Args&&...);
 template<typename... Args>
 auto help(Args&&...);
 template<typename... Args>
-auto input(Args&&...);
-template<typename... Args>
 auto int_(Args&&...);
 template<typename T>
 AnyIterator iter(const T& value);
@@ -193,10 +191,6 @@ template<typename T>
 AnyObject next(T& value);
 template<typename... Args>
 auto object_(Args&&...);
-template<typename... Args>
-auto open(Args&&...);
-template<typename... Args>
-auto print(Args&&...);
 template<typename T>
 AnyIterator reversed(const T& value);
 template<typename... Args>

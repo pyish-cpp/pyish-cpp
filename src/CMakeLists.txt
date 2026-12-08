@@ -1,4 +1,16 @@
- add_library(pyish INTERFACE)
- target_include_directories(pyish INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
- find_package(ICU REQUIRED COMPONENTS uc i18n)
- target_link_libraries(pyish INTERFACE ICU::uc ICU::i18n)
+# The pyish core: mostly header-only, plus the Unicode tables and the code that reads them, and
+# io (files, print, input), compiled once here instead of in every file that includes pyish.h.
+add_library(pyish SHARED
+    unicode.cpp
+    unicode_tables.cpp
+    io.cpp
+    str_format.cpp
+)
+target_include_directories(pyish PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_compile_features(pyish PUBLIC cxx_std_20)
+
+install(TARGETS pyish
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib
+    RUNTIME DESTINATION bin
+)

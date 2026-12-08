@@ -3,7 +3,6 @@
 #include "pyish/detail/type_traits.h"
 #include "pyish/exceptions.h"
 #include "pyish/runtime.h"
-#include <unordered_map>
 #include <utility>
 
 namespace pyish {
@@ -57,20 +56,24 @@ struct callable_traits<Return(Class::*)(Arg1, Arg2) const> {
 template<typename GetterFn>
 using property_owner_t = remove_cvref_t<typename callable_traits<GetterFn>::arg_type>;
 
-inline auto& attribute_store() {
-    static std::unordered_map<const void*, Dict> store;
-    return store;
-}
+template<typename T, typename = void>
+struct has_instance_dict : std::false_type {};
 
 template<typename T>
-inline Dict& ensure_vars(T& value) {
-    return attribute_store()[static_cast<const void*>(&value)];
-}
+struct has_instance_dict<T, std::enable_if_t<
+    std::is_same_v<remove_cvref_t<decltype(std::declval<const T&>().__dict__)>, InstanceDict>
+>> : std::true_type {};
+
+template<typename T>
+inline constexpr bool has_instance_dict_v = has_instance_dict<T>::value;
 
 template<typename T>
 inline const Dict* find_vars(const T& value) {
-    auto it = attribute_store().find(static_cast<const void*>(&value));
-    return it == attribute_store().end() ? nullptr : &it->second;
+    if constexpr (has_instance_dict_v<T>) {
+        return value.__dict__.find();
+    } else {
+        return nullptr;
+    }
 }
 
 template<typename T>
@@ -251,6 +254,8 @@ inline Dict vars(const T& value) {
     if constexpr (!runtime_detail::is_object_like_v<T>) {
         static_assert(runtime_detail::is_object_like_v<T>, "pyish::vars requires an object-derived type");
     } else {
+        static_assert(runtime_detail::has_instance_dict_v<T>,
+            "pyish::vars: this type has no attributes: declare a public member `pyish::InstanceDict __dict__;`");
         if (const Dict* found = runtime_detail::find_vars(value)) {
             return found->copy();
         }
@@ -314,17 +319,21 @@ inline void setattr(T& value, Name&& name, AnyObject attr) {
         const str attr_name(std::forward<Name>(name));
         if constexpr (runtime_detail::has_runtime_setattr<T>::value) {
             value.__setattr__(attr_name, attr);
-            return;
-        }
-        Dict& attributes = runtime_detail::ensure_vars(value);
-        if (attributes.contains(attr_name)) {
-            AnyObject& stored = attributes.at(attr_name);
-            if (stored.is<Property>()) {
-                stored.as<Property>().__set__(static_cast<void*>(&value), attr);
-                return;
+        } else if constexpr (!runtime_detail::has_instance_dict_v<T>) {
+            static_assert(runtime_detail::has_instance_dict_v<T>,
+                "pyish::setattr: this type has no attributes: declare a public member `pyish::InstanceDict __dict__;`");
+        } else {
+            Dict& attributes = value.__dict__.ensure();
+            if (attributes.contains(attr_name)) {
+                // Copy the property: its setter may replace attributes, including this one.
+                const AnyObject stored = attributes.at(attr_name);
+                if (stored.is<Property>()) {
+                    stored.as<Property>().__set__(static_cast<void*>(&value), attr);
+                    return;
+                }
             }
+            attributes.set(attr_name, std::move(attr));
         }
-        attributes.set(attr_name, std::move(attr));
     }
 }
 
@@ -336,11 +345,14 @@ inline void delattr(T& value, Name&& name) {
         const str attr_name(std::forward<Name>(name));
         if constexpr (runtime_detail::has_runtime_delattr<T>::value) {
             value.__delattr__(attr_name);
-            return;
-        }
-        Dict& attributes = runtime_detail::ensure_vars(value);
-        if (!attributes.erase(attr_name)) {
-            throw AttributeError(runtime_detail::attribute_error_message(value, attr_name));
+        } else if constexpr (!runtime_detail::has_instance_dict_v<T>) {
+            static_assert(runtime_detail::has_instance_dict_v<T>,
+                "pyish::delattr: this type has no attributes: declare a public member `pyish::InstanceDict __dict__;`");
+        } else {
+            Dict* attributes = value.__dict__.find();
+            if (attributes == nullptr || !attributes->erase(attr_name)) {
+                throw AttributeError(runtime_detail::attribute_error_message(value, attr_name));
+            }
         }
     }
 }

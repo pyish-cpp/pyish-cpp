@@ -29,56 +29,110 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - `Range` and `Slice`
 - Type-erased `AnyObject` and `AnyIterator`
 - Builtin-style helpers like `repr`, `len`, `hash`, `iter`, `next`, `sorted`, `reversed`, `enumerate`, `zip`
-- An `itertools` module under `modules/itertools`
-- A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
+- `open`, `print` and `input`, and `sys.stdin` / `stdout` / `stderr`
 
-Some Python features are intentionally incomplete or still represented as `Unsupported`. This is expected: the project is being built around the pieces that are most useful for real library work.
+and these standard library modules, each with its own documentation and examples (which the tests
+compile, run and compare with the documents):
+
+| Module | Include, CMake target | Documentation |
+|---|---|---|
+| `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish` | [docs/str.md](docs/str.md) |
+| `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish` | [docs/io.md](docs/io.md) |
+| `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
+| `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
+| `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
+| `time` | `<pyish/time.h>`, `pytime` | [modules/time](modules/time/README.md) |
+
+Their behavior is Python's, checked against CPython by differential tests, and they are faster
+than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
+`Unsupported`; each document lists what is not there yet.
 
 ## Example
 
 ```cpp
-#include <pyish.h>
+#include <json.h>
+#include <pyish/logging.h>
 
 using namespace pyish;
+```
 
-int main() {
-    Dict payload{
-        {"name", "example"},
-        {"count", 3},
-        {"values", List{1, 2, 3}},
-        {"enabled", true},
-    };
+<!-- example: docs/examples/readme_examples.cpp#overview -->
+```cpp
+int report() {
+    logging::basicConfig({.level = logging::INFO});
+    auto& log = logging::getLogger("report");
 
-    auto keys = payload.keys();
-    auto it = iter(keys);
-
-    while (true) {
-        try {
-            AnyObject key = next(it);
-        } catch (const StopIteration&) {
-            break;
-        }
+    Dict totals;
+    for (const str& line : open("sales.csv")) {
+        auto fields = line.strip().split(str(","));
+        totals.set(fields[0], AnyObject(Int(fields[1].utf8())));
     }
+    log.info("%d regions", totals.size());
+
+    auto out = open("totals.json", "w");
+    out.write(json::dumps(AnyObject(totals)));
+    print(str("wrote %s") % str("totals.json"));
+    return 0;
 }
 ```
 
-## JSON
-
-```cpp
-#include <json.h>
-
-using namespace pyish;
-
-AnyObject value = json::loads(R"({"name": "example", "values": [1, 2, 3]})");
-const Dict& object = value.as<Dict>();
-Int first = object.at("values").as<List>().at(0).as<Int>();
-
-str text = json::dumps(value);  // {"name":"example","values":[1,2,3]}
+<!-- output: docs/examples/readme_examples.cpp#overview -->
+```text
+wrote totals.json
+{"north":120,"south":95}
 ```
 
-Parsed JSON becomes ordinary `pyish` values, so it can be inspected and modified like any other `Dict` or `List`, and `dumps` serializes the same object graph. Behavior follows Python's `json` where it matters: integers of any size stay exact, and duplicate keys keep the last value.
+## str
 
-On a 452 KB benchmark document, `loads` takes about 1.0 ms and `dumps` about 0.4 ms in a Release build, roughly 3x and 8x faster than CPython's `json` (`modules/json/benchmarks`).
+<!-- example: docs/examples/readme_examples.cpp#str -->
+```cpp
+str s("Grüße, 世界!");
+s.length();                                   // 10 characters
+s.upper();                                    // "GRÜSSE, 世界!"
+str("%s: %.2f") % Tuple{"ratio", 0.125};      // "ratio: 0.12"
+```
+
+`str` stores UTF-8 with a code-point index built on first use, as CPython does (PEP 393); its
+Unicode data matches Python 3.14 on every code point. See [docs/str.md](docs/str.md).
+
+## Files and printing
+
+<!-- example: docs/examples/readme_examples.cpp#files -->
+```cpp
+for (const str& line : open("data.txt")) print(line.strip());
+auto image = open<Bytes>("logo.png");         // binary: Bytes in and out
+print("a", "b", kw::sep = ", ");              // Python's keyword arguments, in pyish::kw
+```
+
+Python's modes, encodings, error handlers, newline modes and exceptions. See [docs/io.md](docs/io.md).
+
+## Logging
+
+<!-- example: docs/examples/readme_examples.cpp#logging -->
+```cpp
+auto& log = logging::getLogger("app.db");
+log.info("loaded %d rows from %s", n, path);  // formatted only if emitted
+log.debug("cache %r", key);                   // disabled: one comparison, 1.6 ns
+```
+
+Loggers, handlers, formatters, filters, `basicConfig` and `dictConfig`, as Python's. See
+[modules/logging](modules/logging/README.md).
+
+## Attributes
+
+A type gets Python-style dynamic attributes by declaring a `__dict__` member, as a Python class instance has one and an `int` does not:
+
+```cpp
+struct Point : object<Point> {
+    InstanceDict __dict__;
+};
+
+Point p;
+setattr(p, "label", AnyObject(str("origin")));
+str label = getattr(p, "label").as<str>();
+```
+
+The attributes are stored in the object: a copy gets its own copy of them, and they are destroyed with it. `InstanceDict` is one null pointer until the first attribute is set. On a type without it, `setattr`, `delattr` and `vars` do not compile, and `getattr` and `hasattr` find nothing.
 
 ## Building
 
@@ -86,8 +140,7 @@ Requirements:
 
 - CMake 3.20+
 - A C++20 compiler
-- ICU (`uc` and `i18n`)
-- Python 3, optional: enables the differential tests
+- Python 3, optional: enables the differential tests (the per-code-point Unicode test needs a Python with the same Unicode version as the tables, e.g. 3.14 for 16.0; with another it is skipped)
 
 Build (defaults to a Release build):
 
@@ -103,7 +156,9 @@ cd build
 ctest --output-on-failure
 ```
 
-The differential tests in `tests/differential` run `Int` arithmetic and `str` methods on many inputs and compare every result with CPython. Remaining known differences are listed, with reasons, in `tests/differential/check_str.py`.
+`build/tests/benchmarks/str_benchmarks` times common `str` operations and `io_benchmarks` file reading and writing (`tests/benchmarks/python_str.py` and `python_io.py` time the same in CPython); each module's `benchmarks` directory does the same for it.
+
+The differential tests in `tests/differential` run `Int` arithmetic, `str` methods, `%` formatting and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython; `time` and `logging` have their own, in their modules' `tests`. Every example in this README, `docs/` and the modules' READMEs is compiled, run and compared with the document (`scripts/check_examples.py`). `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
 ## Project Layout
 
@@ -113,9 +168,3 @@ The differential tests in `tests/differential` run `Int` arithmetic and `str` me
 - [modules](modules): separately built extension-style modules
 - [tests](tests): test suites
 - [scripts](scripts): project utilities
-
-## Near-Term Direction
-
-- **`str` storage:** most `str` methods currently decode to code points and re-encode through ICU on every call. A compact representation in the style of CPython's PEP 393 is drafted in `include/pyish/str_draft.h`.
-- **`str` behavior:** close the remaining differences from Python listed in `tests/differential/check_str.py` (case mapping, `title`, `center`, `repr` escaping, and a few predicates).
-- **Attributes:** `setattr` currently keeps attributes in a global table keyed by object address; they should live in the object.

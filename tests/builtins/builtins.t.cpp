@@ -96,7 +96,6 @@ TEST(BuiltinsBuiltinTest, SequenceBuilderAndIteratorBuiltins) {
 }
 
 TEST(BuiltinsBuiltinTest, UnsupportedBuiltinsThrow) {
-    EXPECT_THROW((void)open("x"), Unsupported);
     EXPECT_THROW((void)dir(None), Unsupported);
     EXPECT_THROW((void)format(None), Unsupported);
 }

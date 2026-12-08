@@ -70,8 +70,8 @@ void emit(const char* method, std::size_t i, std::size_t j, Fn&& fn) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "usage: str_harness <inputs> <patterns>\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: str_harness <inputs> <patterns> [<byte inputs>]\n";
         return 2;
     }
     const auto inputs = load(argv[1]);
@@ -92,6 +92,15 @@ int main(int argc, char** argv) {
         emit("splitlines", i, 0, [&] { return list(s.splitlines()); });
         emit("splitlines_keepends", i, 0, [&] { return list(s.splitlines(true)); });
         emit("strip", i, 0, [&] { return hex(s.strip()); });
+        emit("lstrip", i, 0, [&] { return hex(s.lstrip()); });
+        emit("rstrip", i, 0, [&] { return hex(s.rstrip()); });
+        // Fresh strs (no index state yet), and rvalues, which strip in place.
+        emit("strip_fresh", i, 0, [&] { return hex(str(inputs[i]).strip()); });
+        emit("lstrip_fresh", i, 0, [&] { return hex(str(inputs[i]).lstrip()); });
+        emit("rstrip_fresh", i, 0, [&] { return hex(str(inputs[i]).rstrip()); });
+        emit("split_fresh", i, 0, [&] { return list(str(inputs[i]).split()); });
+        emit("slice_3_50_fresh", i, 0, [&] { return hex(str(inputs[i]).slice(3, 50)); });
+        emit("slice_3_50", i, 0, [&] { return hex(s.slice(3, 50)); });
         emit("expandtabs4", i, 0, [&] { return hex(s.expandtabs(4)); });
         emit("zfill6", i, 0, [&] { return hex(s.zfill(6)); });
         emit("center7", i, 0, [&] { return hex(s.center(7)); });
@@ -110,6 +119,18 @@ int main(int argc, char** argv) {
         emit("isspace", i, 0, [&] { return flag(s.isspace()); });
         emit("isprintable", i, 0, [&] { return flag(s.isprintable()); });
         emit("isidentifier", i, 0, [&] { return flag(s.isidentifier()); });
+        for (const char* codec : {"utf-8", "ascii", "latin-1"}) {
+            for (const char* handler : {"strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace"}) {
+                const std::string method = std::string("encode_") + codec + "_" + handler;
+                std::string result;
+                try {
+                    result = hex(s.encode(codec, handler));
+                } catch (const pyish::UnicodeEncodeError& error) {
+                    result = std::string("EXC:") + error.what();
+                }
+                std::cout << method << '\t' << i << "\t0\t" << result << '\n';
+            }
+        }
 
         for (std::size_t j = 0; j < patterns.size(); ++j) {
             const str p(patterns[j]);
@@ -120,9 +141,13 @@ int main(int argc, char** argv) {
             emit("count", i, j, [&] { return std::to_string(s.count(p)); });
             emit("replace", i, j, [&] { return hex(s.replace(p, str("<>"))); });
             emit("replace_max1", i, j, [&] { return hex(s.replace(p, str("#"), 1)); });
+            emit("replace_upper", i, j, [&] { return hex(s.replace(p, p.upper())); });
+            emit("replace_e_acute", i, j, [&] { return hex(s.replace(p, str("\u00e9"))); });
+            emit("replace_e_acute_max2", i, j, [&] { return hex(s.replace(p, str("\u00e9"), 2)); });
             emit("startswith", i, j, [&] { return flag(s.startswith(p)); });
             emit("startswith_from1", i, j, [&] { return flag(s.startswith(p, 1)); });
             emit("endswith", i, j, [&] { return flag(s.endswith(p)); });
+            emit("endswith_from2", i, j, [&] { return flag(s.endswith(p, 2)); });
             if (!p.utf8().empty()) {  // an empty separator means "whitespace" in pyish
                 emit("split_sep", i, j, [&] { return list(s.split(p)); });
                 emit("split_sep_max1", i, j, [&] { return list(s.split(p, 1)); });
@@ -130,6 +155,27 @@ int main(int argc, char** argv) {
                 emit("partition", i, j, [&] { return list(s.partition(p)); });
                 emit("rpartition", i, j, [&] { return list(s.rpartition(p)); });
                 emit("strip_chars", i, j, [&] { return hex(s.strip(p)); });
+                emit("lstrip_chars", i, j, [&] { return hex(s.lstrip(p)); });
+                emit("rstrip_chars", i, j, [&] { return hex(str(inputs[i]).rstrip(p)); });
+            }
+        }
+    }
+    // Byte strings, mostly ill-formed UTF-8, through str::decode's error handlers. For
+    // strict, the exception message is compared too.
+    if (argc == 4) {
+        const auto byte_inputs = load(argv[3]);
+        for (std::size_t i = 0; i < byte_inputs.size(); ++i) {
+            const std::string& b = byte_inputs[i];
+            for (const char* codec : {"utf-8", "ascii", "latin-1"}) {
+                for (const char* handler : {"strict", "replace", "ignore", "backslashreplace"}) {
+                    std::string result;
+                    try {
+                        result = hex(str::decode(b, codec, handler));
+                    } catch (const pyish::UnicodeDecodeError& error) {
+                        result = std::string("EXC:") + error.what();
+                    }
+                    std::cout << "decode_" << codec << "_" << handler << '\t' << i << "\t0\t" << result << '\n';
+                }
             }
         }
     }

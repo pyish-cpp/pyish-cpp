@@ -26,6 +26,6 @@ TEST(ExceptionsTest, AliasesMatchOSError) {
 }
 
 TEST(ExceptionsTest, UnsupportedBuiltinUsesPythonStyleException) {
-    EXPECT_THROW((void)open("x"), NotImplementedError);
-    EXPECT_THROW((void)open("x"), Unsupported);
+    EXPECT_THROW((void)eval("x"), NotImplementedError);
+    EXPECT_THROW((void)eval("x"), Unsupported);
 }
