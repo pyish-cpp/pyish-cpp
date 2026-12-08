@@ -131,8 +131,38 @@ inline bool Float::__bool__() const {
     return value_ != 0.0;
 }
 
+// Python's (_Py_HashDouble): the value modulo 2**61 - 1, so 1.0 hashes as 1 and True do;
+// inf and -inf are +-314159. A NaN equals nothing, so any hash serves: 0.
 inline std::size_t Float::__hash__() const {
-    return std::hash<double>{}(value_);
+    constexpr int bits = 61;
+    constexpr uint64_t modulus = (uint64_t(1) << bits) - 1;
+    const double v = value_;
+    if (!std::isfinite(v)) {
+        if (std::isinf(v)) return static_cast<std::size_t>(v > 0 ? int64_t(314159) : int64_t(-314159));
+        return 0;
+    }
+    int e;
+    double m = std::frexp(v, &e);
+    int sign = 1;
+    if (m < 0) {
+        sign = -1;
+        m = -m;
+    }
+    uint64_t x = 0;
+    while (m != 0.0) {
+        x = ((x << 28) & modulus) | x >> (bits - 28);
+        m *= 268435456.0;  // 2**28
+        e -= 28;
+        const uint64_t y = static_cast<uint64_t>(m);
+        m -= static_cast<double>(y);
+        x += y;
+        if (x >= modulus) x -= modulus;
+    }
+    e = e >= 0 ? e % bits : bits - 1 - ((-1 - e) % bits);
+    x = ((x << e) & modulus) | x >> (bits - e);
+    int64_t result = static_cast<int64_t>(x) * sign;
+    if (result == -1) result = -2;
+    return static_cast<std::size_t>(result);
 }
 
 inline Float Float::__abs__() const {

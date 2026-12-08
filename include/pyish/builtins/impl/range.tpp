@@ -30,13 +30,17 @@ inline void Range::compute_length_() {
         return;
     }
 
-    const long long distance = step_ > 0 ? (stop_ - start_) : (start_ - stop_);
-    const long long step_mag = step_ > 0 ? step_ : -step_;
+    // In unsigned arithmetic: the distance and the step's magnitude can pass LLONG_MAX.
+    using u = unsigned long long;
+    const u distance = step_ > 0 ? u(stop_) - u(start_) : u(start_) - u(stop_);
+    const u step_mag = step_ > 0 ? u(step_) : u(0) - u(step_);
     length_ = static_cast<size_type>((distance - 1) / step_mag + 1);
 }
 
+// The value is in range, but start + index * step can pass it on the way: wrap, don't overflow.
 inline Int Range::value_at_(size_type index) const {
-    return Int(start_ + static_cast<long long>(index) * step_);
+    using u = unsigned long long;
+    return Int(static_cast<long long>(u(start_) + u(index) * u(step_)));
 }
 
 inline Int Range::at(size_type index) const {
@@ -59,9 +63,10 @@ inline bool Range::contains_value(long long value) const noexcept {
             return false;
         }
     }
-    const long long diff = value - start_;
-    const long long step_mag = step_ > 0 ? step_ : -step_;
-    const long long diff_mag = diff >= 0 ? diff : -diff;
+    // value lies between start and stop, so its distance from start fits in unsigned.
+    using u = unsigned long long;
+    const u diff_mag = step_ > 0 ? u(value) - u(start_) : u(start_) - u(value);
+    const u step_mag = step_ > 0 ? u(step_) : u(0) - u(step_);
     return diff_mag % step_mag == 0;
 }
 

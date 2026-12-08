@@ -75,7 +75,7 @@ def expected(method, s, p):
         "strip_fresh": lambda: h(s.strip()), "lstrip_fresh": lambda: h(s.lstrip()),
         "rstrip_fresh": lambda: h(s.rstrip()), "split_fresh": lambda: joined(s.split()),
         "slice_3_50": lambda: h(s[3:50]), "slice_3_50_fresh": lambda: h(s[3:50]),
-        "replace_upper": lambda: h(s.replace(p, p.upper())), "replace_e_acute": lambda: h(s.replace(p, "é")),
+        "replace_upper": lambda: h(s.replace(p, p.upper())), "join_split": lambda: h(p.join(s.split())), "replace_e_acute": lambda: h(s.replace(p, "é")),
         "replace_e_acute_max2": lambda: h(s.replace(p, "é", 2)),
         "lstrip_chars": lambda: h(s.lstrip(p)), "rstrip_chars": lambda: h(s.rstrip(p)),
     }

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Keep a document's examples true: check_examples.py <document.md> <examples.cpp> <examples binary>
+"""Keep a document's examples true: check_examples.py [--update] <document.md> <examples.cpp> <examples binary>
 
 In the document, a code block right after <!-- example: FILE#NAME --> must be the region of
 FILE (relative to the document) between "// [example: NAME]" and "// [end]", dedented. A text
 block right after <!-- output: FILE#NAME --> must be what the examples binary prints after its
 "== NAME ==" line, up to the next such line. The binary runs in an empty directory, with
 TZ=UTC. Every region of the examples file must be shown in the document.
+
+With --update, the document's blocks are rewritten from the examples instead of checked.
 """
 import os
 import re
@@ -19,7 +21,8 @@ REGION = re.compile(r"^[ \t]*// \[example: ([\w-]+)\]\n(.*?)^[ \t]*// \[end\]", 
 
 
 def main():
-    document, source, binary = sys.argv[1:4]
+    update = sys.argv[1] == "--update"
+    document, source, binary = sys.argv[2:5] if update else sys.argv[1:4]
     text = open(document, encoding="utf-8").read()
     regions = {name: textwrap.dedent(body) for name, body in REGION.findall(open(source, encoding="utf-8").read())}
 
@@ -37,6 +40,19 @@ def main():
             outputs[current] = ""
         elif current:
             outputs[current] += line
+
+    if update:
+        def replace(match):
+            kind, file, name, block = match.groups()
+            if os.path.basename(file) != os.path.basename(source):
+                return match.group(0)
+            new = regions.get(name) if kind == "example" else outputs.get(name)
+            if new is None:
+                return match.group(0)
+            start, end = match.span(4)
+            return match.group(0)[:start - match.start()] + new + match.group(0)[end - match.start():]
+        open(document, "w", encoding="utf-8").write(MARK.sub(replace, text))
+        text = open(document, encoding="utf-8").read()
 
     failures, shown = 0, set()
     for kind, file, name, block in MARK.findall(text):

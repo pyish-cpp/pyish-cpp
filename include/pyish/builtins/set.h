@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pyish/builtins/object_key.h"
+#include "pyish/detail/iteration.h"
 #include "pyish/object.h"
 #include "pyish/str.h"
 #include <initializer_list>
@@ -13,6 +14,14 @@ class AnyIterator;
 class FrozenSet;
 
 class Set : public object<Set> {
+    struct entries_policy {
+        using container = const Set;
+        static constexpr bool check_size = true;
+        static std::size_t size(const Set& s) noexcept { return s.entries_.size(); }
+        static const AnyObject& get(const Set& s, std::size_t i) noexcept { return s.entries_[i].value(); }
+        [[noreturn]] static void changed_size() { throw RuntimeError("Set changed size during iteration"); }
+    };
+
 public:
     using size_type = std::size_t;
 
@@ -83,6 +92,13 @@ public:
     bool __eq__(const Set& other) const;
     bool __lt__(const Set& other) const;
     AnyIterator __iter__() const;
+
+    // for (const auto& item : set): raises RuntimeError if the set changes size in the loop.
+    using const_iterator = detail::indexed_iterator<entries_policy>;
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept { return const_iterator::begin(*this); }
+    const_iterator end() const noexcept { return const_iterator::end(*this); }
+
     str __repr__() const;
     str __str__() const;
 
@@ -103,6 +119,14 @@ private:
 };
 
 class FrozenSet : public object<FrozenSet> {
+    struct entries_policy {
+        using container = const FrozenSet;
+        static constexpr bool check_size = true;
+        static std::size_t size(const FrozenSet& s) noexcept { return s.entries_.size(); }
+        static const AnyObject& get(const FrozenSet& s, std::size_t i) noexcept { return s.entries_[i].value(); }
+        [[noreturn]] static void changed_size() { throw RuntimeError("Set changed size during iteration"); }
+    };
+
 public:
     using size_type = std::size_t;
 
@@ -146,6 +170,13 @@ public:
     bool __eq__(const FrozenSet& other) const;
     bool __lt__(const FrozenSet& other) const;
     AnyIterator __iter__() const;
+
+    // for (const auto& item : set): raises RuntimeError if the set changes size in the loop.
+    using const_iterator = detail::indexed_iterator<entries_policy>;
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept { return const_iterator::begin(*this); }
+    const_iterator end() const noexcept { return const_iterator::end(*this); }
+
     str __repr__() const;
     str __str__() const;
 

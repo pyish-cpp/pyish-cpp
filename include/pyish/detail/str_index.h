@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -82,9 +83,46 @@ inline bool is_ascii(std::string_view bytes) noexcept {
     return true;
 }
 
+// Decodes the non-ASCII sequence at s[i] (i < n, s[i] >= 0x80). Returns the index after it,
+// with ok true and the code point in cp, or after the maximal subpart of an ill-formed
+// sequence (the unit Unicode recommends replacing, and the range Python's decoder reports),
+// with ok false.
+inline std::size_t decode_utf8_one(const unsigned char* s, std::size_t n, std::size_t i,
+    std::uint32_t& cp, bool& ok) noexcept {
+    const unsigned char lead = s[i];
+    std::size_t need;
+    unsigned char lo = 0x80;
+    unsigned char hi = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        need = 1; cp = lead & 0x1F;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        need = 2; cp = lead & 0x0F;
+        if (lead == 0xE0) lo = 0xA0;
+        if (lead == 0xED) hi = 0x9F;  // no surrogates
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        need = 3; cp = lead & 0x07;
+        if (lead == 0xF0) lo = 0x90;
+        if (lead == 0xF4) hi = 0x8F;  // nothing past U+10FFFF
+    } else {
+        ok = false;
+        return i + 1;
+    }
+    std::size_t j = i + 1;
+    for (std::size_t k = 0; k < need; ++k, ++j) {
+        const unsigned char lower = k == 0 ? lo : 0x80;
+        const unsigned char upper = k == 0 ? hi : 0xBF;
+        if (j >= n || s[j] < lower || s[j] > upper) {
+            ok = false;
+            return j;
+        }
+        cp = (cp << 6) | (s[j] & 0x3F);
+    }
+    ok = true;
+    return j;
+}
+
 // Decodes UTF-8, calling sink(code_point) for each code point and bad(start, end) with the
-// byte range of each maximal subpart of an ill-formed sequence (the unit Unicode recommends
-// replacing, and the range Python's decoder reports).
+// byte range of each maximal subpart of an ill-formed sequence.
 template<typename Sink, typename Bad>
 inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
     const auto* s = reinterpret_cast<const unsigned char*>(bytes.data());
@@ -97,36 +135,9 @@ inline void decode_utf8_with(std::string_view bytes, Sink&& sink, Bad&& bad) {
             ++i;
             continue;
         }
-        std::size_t need;
-        std::uint32_t cp;
-        unsigned char lo = 0x80;
-        unsigned char hi = 0xBF;
-        if (lead >= 0xC2 && lead <= 0xDF) {
-            need = 1; cp = lead & 0x1F;
-        } else if (lead >= 0xE0 && lead <= 0xEF) {
-            need = 2; cp = lead & 0x0F;
-            if (lead == 0xE0) lo = 0xA0;
-            if (lead == 0xED) hi = 0x9F;  // no surrogates
-        } else if (lead >= 0xF0 && lead <= 0xF4) {
-            need = 3; cp = lead & 0x07;
-            if (lead == 0xF0) lo = 0x90;
-            if (lead == 0xF4) hi = 0x8F;  // nothing past U+10FFFF
-        } else {
-            bad(i, i + 1);
-            ++i;
-            continue;
-        }
-        std::size_t j = i + 1;
-        bool ok = true;
-        for (std::size_t k = 0; k < need; ++k, ++j) {
-            const unsigned char lower = k == 0 ? lo : 0x80;
-            const unsigned char upper = k == 0 ? hi : 0xBF;
-            if (j >= n || s[j] < lower || s[j] > upper) {
-                ok = false;
-                break;
-            }
-            cp = (cp << 6) | (s[j] & 0x3F);
-        }
+        std::uint32_t cp = 0;
+        bool ok;
+        const std::size_t j = decode_utf8_one(s, n, i, cp, ok);
         if (ok) {
             sink(cp);
         } else {
@@ -214,17 +225,24 @@ inline void append_utf8(std::uint32_t cp, std::string& out) {
 // at the narrowest width that holds them all. Byte-level work only needs to know the text is
 // well-formed, so it never pays for a table. Copying keeps what is known about the text and
 // drops a table (rebuilt on demand); moving takes the table along.
+//
+// Threads: the const methods fill the word in lazily, so it is atomic. The word only ever
+// learns more (unknown, then ASCII or well-formed, then a table), and each step is a
+// compare-and-swap from the value the thread saw: a thread that loses the race to publish
+// a table frees its own and uses the winner's. A table is never freed while the str lives,
+// so any number of threads may read one str at once, as with a const std::string. The
+// non-const methods (assignment, mark_*) are writes and need the caller's synchronization.
 class str_index {
 public:
     str_index() noexcept = default;
     str_index(const str_index& other) noexcept : word_(other.copied_word()) {}
-    str_index(str_index&& other) noexcept : word_(std::exchange(other.word_, 0)) {}
+    str_index(str_index&& other) noexcept : word_(other.take()) {}
 
     str_index& operator=(const str_index& other) noexcept {
         if (this != &other) {
             const std::uintptr_t word = other.copied_word();
             reset();
-            word_ = word;
+            set(word);
         }
         return *this;
     }
@@ -232,7 +250,7 @@ public:
     str_index& operator=(str_index&& other) noexcept {
         if (this != &other) {
             reset();
-            word_ = std::exchange(other.word_, 0);
+            set(other.take());
         }
         return *this;
     }
@@ -242,20 +260,20 @@ public:
     // For a string the caller knows to be ASCII: skips the scan.
     void mark_ascii() noexcept {
         reset();
-        word_ = ascii_tag;
+        set(ascii_tag);
     }
 
     // For text the caller knows is well-formed UTF-8 (e.g. a byte range of well-formed text).
     void mark_well_formed() noexcept {
         reset();
-        word_ = well_formed_tag;
+        set(well_formed_tag);
     }
 
-    [[nodiscard]] bool known_ascii() const noexcept { return word_ == ascii_tag; }
+    // A tag carries no data, so a relaxed load is enough to test for one.
+    [[nodiscard]] bool known_ascii() const noexcept { return relaxed() == ascii_tag; }
 
     [[nodiscard]] bool is_ascii(std::string_view utf8) const {
-        ensure(utf8);
-        return word_ == ascii_tag;
+        return ensure(utf8) == ascii_tag;
     }
 
     // Whether the bytes are well-formed UTF-8. Then a byte-level match of one well-formed
@@ -263,23 +281,25 @@ public:
     // Validating is much cheaper than building the table, so an unknown string is only
     // validated here; a table is built only if the text is ill-formed.
     [[nodiscard]] bool is_well_formed(std::string_view utf8) const {
-        if (word_ == 0) {
+        std::uintptr_t word = acquired();
+        if (word == 0) {
             bool ascii = false;
             if (find_invalid_utf8(utf8, ascii) == static_cast<std::size_t>(-1)) {
-                word_ = ascii ? ascii_tag : well_formed_tag;
+                // If another thread got there first, it knows at least as much.
+                publish(word, ascii ? ascii_tag : well_formed_tag);
                 return true;
             }
-            ensure(utf8);
+            word = ensure(utf8);
         }
-        return word_ <= well_formed_tag || reinterpret_cast<const table*>(word_)->well_formed;
+        return word <= well_formed_tag || reinterpret_cast<const table*>(word)->well_formed;
     }
 
     [[nodiscard]] code_point_view view(std::string_view utf8) const {
-        ensure(utf8);
-        if (word_ == ascii_tag) {
+        const std::uintptr_t word = ensure(utf8);
+        if (word == ascii_tag) {
             return code_point_view(utf8.data(), utf8.size(), 1);
         }
-        const table* t = reinterpret_cast<const table*>(word_);
+        const table* t = reinterpret_cast<const table*>(word);
         return code_point_view(t + 1, t->size, t->width);
     }
 
@@ -295,11 +315,28 @@ private:
     static constexpr std::uintptr_t ascii_tag = 1;
     static constexpr std::uintptr_t well_formed_tag = 2;  // tables are at least 4-aligned
 
-    [[nodiscard]] bool has_table() const noexcept { return word_ > well_formed_tag; }
+    static bool is_table(std::uintptr_t word) noexcept { return word > well_formed_tag; }
+
+    std::uintptr_t relaxed() const noexcept { return word_.load(std::memory_order_relaxed); }
+    // Acquire pairs with publish's release, so a table's contents are seen with its pointer.
+    std::uintptr_t acquired() const noexcept { return word_.load(std::memory_order_acquire); }
+    void set(std::uintptr_t word) noexcept { word_.store(word, std::memory_order_relaxed); }
+    std::uintptr_t take() noexcept { return word_.exchange(0, std::memory_order_relaxed); }
+
+    // Replaces expected with word unless another thread changed it first. Returns the word
+    // now in place: word, or the other thread's (which never knows less than expected did).
+    std::uintptr_t publish(std::uintptr_t expected, std::uintptr_t word) const noexcept {
+        if (word_.compare_exchange_strong(expected, word, std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+            return word;
+        }
+        return expected;
+    }
 
     [[nodiscard]] std::uintptr_t copied_word() const noexcept {
-        if (!has_table()) return word_;
-        return reinterpret_cast<const table*>(word_)->well_formed ? well_formed_tag : 0;
+        const std::uintptr_t word = acquired();
+        if (!is_table(word)) return word;
+        return reinterpret_cast<const table*>(word)->well_formed ? well_formed_tag : 0;
     }
 
     template<typename Unit>
@@ -311,11 +348,12 @@ private:
         return t;
     }
 
-    void ensure(std::string_view utf8) const {
-        if (word_ == ascii_tag || has_table()) return;
+    // Makes the word ASCII or a table, and returns it.
+    std::uintptr_t ensure(std::string_view utf8) const {
+        std::uintptr_t word = acquired();
+        if (word == ascii_tag || is_table(word)) return word;
         if (detail::is_ascii(utf8)) {
-            word_ = ascii_tag;
-            return;
+            return publish(word, ascii_tag);
         }
         std::size_t count = 0;
         std::uint32_t max_cp = 0;
@@ -334,17 +372,27 @@ private:
             : max_cp <= 0xFFFF ? make_table<char16_t>(utf8, count)
             : make_table<char32_t>(utf8, count);
         t->well_formed = well_formed;
-        word_ = reinterpret_cast<std::uintptr_t>(t);
+        const std::uintptr_t mine = reinterpret_cast<std::uintptr_t>(t);
+        // The word can only have moved from unknown to well-formed meanwhile; retry then.
+        for (;;) {
+            const std::uintptr_t now = publish(word, mine);
+            if (now == mine) return mine;
+            if (is_table(now)) {
+                ::operator delete(t);  // another thread published first: use its table
+                return now;
+            }
+            word = now;
+        }
     }
 
     void reset() noexcept {
-        if (has_table()) {
-            ::operator delete(reinterpret_cast<table*>(word_));
+        const std::uintptr_t word = take();
+        if (is_table(word)) {
+            ::operator delete(reinterpret_cast<table*>(word));
         }
-        word_ = 0;
     }
 
-    mutable std::uintptr_t word_ = 0;
+    mutable std::atomic<std::uintptr_t> word_{0};
 };
 
 } // namespace pyish::detail

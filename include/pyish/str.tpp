@@ -34,19 +34,19 @@ inline std::size_t splitline_break_length(const detail::code_point_view& cps, st
 }
 
 inline bool is_identifier_start(code_point cp) {
-    return cp == '_' || unicode::has(cp, unicode::xid_start);
+    return cp == '_' || detail::unicode::has(cp, detail::unicode::xid_start);
 }
 
 inline bool is_identifier_continue(code_point cp) {
-    return unicode::has(cp, unicode::xid_continue);
+    return detail::unicode::has(cp, detail::unicode::xid_continue);
 }
 
 // The predicates as Python defines them (see detail/unicode.h for each property).
-inline bool py_isupper(code_point cp) { return unicode::has(cp, unicode::upper); }
-inline bool py_islower(code_point cp) { return unicode::has(cp, unicode::lower); }
-inline bool py_istitle(code_point cp) { return unicode::has(cp, unicode::title); }
-inline bool py_isspace(code_point cp) { return unicode::has(cp, unicode::space); }
-inline bool is_printable(code_point cp) { return unicode::has(cp, unicode::printable); }
+inline bool py_isupper(code_point cp) { return detail::unicode::has(cp, detail::unicode::upper); }
+inline bool py_islower(code_point cp) { return detail::unicode::has(cp, detail::unicode::lower); }
+inline bool py_istitle(code_point cp) { return detail::unicode::has(cp, detail::unicode::title); }
+inline bool py_isspace(code_point cp) { return detail::unicode::has(cp, detail::unicode::space); }
+inline bool is_printable(code_point cp) { return detail::unicode::has(cp, detail::unicode::printable); }
 
 using detail::append_utf8;
 
@@ -531,7 +531,7 @@ inline str str::upper() const {
         }
         return from_ascii(std::move(result));
     }
-    return map_case(unicode::to_upper);
+    return map_case(detail::unicode::to_upper);
 }
 
 inline str str::lower() const {
@@ -542,25 +542,25 @@ inline str str::lower() const {
         }
         return from_ascii(std::move(result));
     }
-    return map_case(unicode::to_lower);
+    return map_case(detail::unicode::to_lower);
 }
 
 inline str str::casefold() const {
-    return is_ascii() ? lower() : map_case(unicode::to_casefold);
+    return is_ascii() ? lower() : map_case(detail::unicode::to_casefold);
 }
 
 inline str str::capitalize() const {
-    return map_case(unicode::to_capitalized);
+    return map_case(detail::unicode::to_capitalized);
 }
 
 // Python's rule, not Unicode word boundaries: a cased character that follows a cased
 // character is lowercased, any other is titlecased (so "3rd" -> "3Rd", "they're" -> "They'Re").
 inline str str::title() const {
-    return map_case(unicode::to_title);
+    return map_case(detail::unicode::to_title);
 }
 
 inline str str::swapcase() const {
-    return map_case(unicode::to_swapcase);
+    return map_case(detail::unicode::to_swapcase);
 }
 
 // ===== Search =====
@@ -1046,7 +1046,8 @@ inline std::vector<str> str::splitlines(bool keepends) const {
     return result;
 }
 
-inline str str::join(const std::vector<str>& parts, const str& sep) {
+inline str str::join(const std::vector<str>& parts) const {
+    const str& sep = *this;
     std::size_t size = parts.empty() ? 0 : sep.utf8_data_.size() * (parts.size() - 1);
     bool ascii = sep.index_.known_ascii() || sep.utf8_data_.empty();
     for (const auto& part : parts) {
@@ -1231,7 +1232,7 @@ inline bool str::isalpha() const {
     const auto cps = code_points();
     if (cps.empty()) return false;
     for (code_point cp : cps) {
-        if (!unicode::has(cp, unicode::alpha)) return false;
+        if (!detail::unicode::has(cp, detail::unicode::alpha)) return false;
     }
     return true;
 }
@@ -1241,7 +1242,7 @@ inline bool str::isalnum() const {
     if (cps.empty()) return false;
     // Python: each character is alphabetic or has a numeric value (decimal, digit or numeric).
     for (code_point cp : cps) {
-        if (!unicode::has(cp, unicode::alpha | unicode::decimal | unicode::digit | unicode::numeric)) return false;
+        if (!detail::unicode::has(cp, detail::unicode::alpha | detail::unicode::decimal | detail::unicode::digit | detail::unicode::numeric)) return false;
     }
     return true;
 }
@@ -1250,7 +1251,7 @@ inline bool str::isdigit() const {
     const auto cps = code_points();
     if (cps.empty()) return false;
     for (code_point cp : cps) {
-        if (!unicode::has(cp, unicode::digit)) return false;
+        if (!detail::unicode::has(cp, detail::unicode::digit)) return false;
     }
     return true;
 }
@@ -1259,7 +1260,7 @@ inline bool str::isdecimal() const {
     const auto cps = code_points();
     if (cps.empty()) return false;
     for (code_point cp : cps) {
-        if (!unicode::has(cp, unicode::decimal)) return false;
+        if (!detail::unicode::has(cp, detail::unicode::decimal)) return false;
     }
     return true;
 }
@@ -1268,7 +1269,7 @@ inline bool str::isnumeric() const {
     const auto cps = code_points();
     if (cps.empty()) return false;
     for (code_point cp : cps) {
-        if (!unicode::has(cp, unicode::numeric)) return false;
+        if (!detail::unicode::has(cp, detail::unicode::numeric)) return false;
     }
     return true;
 }
@@ -1436,6 +1437,33 @@ struct str_access {
     }
     static bool is_well_formed(const str& s) { return s.is_well_formed(); }
 };
+
+} // namespace detail
+
+inline str str::const_iterator::operator*() const {
+    const auto* s = reinterpret_cast<const unsigned char*>(p_);
+    if (*s < 0x80) {
+        return detail::str_access::from_ascii(std::string(1, static_cast<char>(*s)));
+    }
+    std::uint32_t cp = 0;
+    bool ok;
+    const std::size_t len = detail::decode_utf8_one(s, static_cast<std::size_t>(end_ - p_), 0, cp, ok);
+    return detail::str_access::from_well_formed(ok ? std::string(p_, len) : std::string("\xEF\xBF\xBD"));
+}
+
+inline str::const_iterator& str::const_iterator::operator++() noexcept {
+    const auto* s = reinterpret_cast<const unsigned char*>(p_);
+    if (*s < 0x80) {
+        ++p_;
+    } else {
+        std::uint32_t cp = 0;
+        bool ok;
+        p_ += detail::decode_utf8_one(s, static_cast<std::size_t>(end_ - p_), 0, cp, ok);
+    }
+    return *this;
+}
+
+namespace detail {
 
 // The number of code points in well-formed UTF-8: its non-continuation bytes, eight at a time.
 inline std::size_t count_code_points(std::string_view utf8) noexcept {

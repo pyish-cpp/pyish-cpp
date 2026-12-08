@@ -6,10 +6,12 @@
 #include "pyish/detail/str_index.h"
 #include <string>
 #include <vector>
+#include <initializer_list>
 #include <optional>
 #include <unordered_map>
 #include <stdexcept>
 #include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -18,6 +20,7 @@ namespace pyish {
 using code_point = uint32_t;
 class AnyIterator;
 class AnyObject;
+class List;
 class Tuple;
 namespace detail { struct str_access; }
 
@@ -101,7 +104,12 @@ public:
     std::vector<str> split(const str& sep = str(), std::size_t maxsplit = npos) const;
     std::vector<str> rsplit(const str& sep = str(), std::size_t maxsplit = npos) const;
     std::vector<str> splitlines(bool keepends = false) const;
-    static str join(const std::vector<str>& parts, const str& sep = str());
+    // Python's sep.join(parts): this str between the parts. Items of a List or Tuple must be
+    // str (else TypeError, as Python's).
+    str join(const std::vector<str>& parts) const;
+    str join(std::initializer_list<str> parts) const { return join(std::vector<str>(parts)); }
+    str join(const List& parts) const;
+    str join(const Tuple& parts) const;
 
     // Whitespace
     // On an rvalue these strip in place instead of copying.
@@ -161,6 +169,44 @@ public:
     bool __ge__(const str& other) const;
     AnyIterator __iter__() const;
 
+    // for (const str& ch : s): each character as a one-character str, as in Python. Each
+    // ill-formed byte sequence is one U+FFFD, as everywhere else in str.
+    class const_iterator {
+    public:
+        using value_type = str;
+        using reference = str;
+        using difference_type = std::ptrdiff_t;
+        using pointer = void;
+        using iterator_category = std::input_iterator_tag;
+        using iterator_concept = std::forward_iterator_tag;
+
+        const_iterator() = default;
+        const_iterator(const char* p, const char* end) noexcept : p_(p), end_(end) {}
+
+        str operator*() const;
+        const_iterator& operator++() noexcept;
+        const_iterator operator++(int) noexcept {
+            const_iterator old = *this;
+            ++*this;
+            return old;
+        }
+        friend bool operator==(const const_iterator& a, const const_iterator& b) noexcept {
+            return a.p_ == b.p_;
+        }
+
+    private:
+        const char* p_ = nullptr;
+        const char* end_ = nullptr;
+    };
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept {
+        return {utf8_data_.data(), utf8_data_.data() + utf8_data_.size()};
+    }
+    const_iterator end() const noexcept {
+        const char* e = utf8_data_.data() + utf8_data_.size();
+        return {e, e};
+    }
+
 private:
     friend struct detail::str_access;
 
@@ -190,6 +236,8 @@ namespace detail {
 // a dict. In libpyish (src/str_format.cpp).
 using format_lookup = bool (*)(const void* context, std::string_view key, AnyObject& value);
 str percent_format(std::string_view format, format_lookup lookup, const void* context);
+// The Python name of a value's type ("int", "str", "NoneType", ...), for error messages.
+std::string python_type_name(const AnyObject& value);
 } // namespace detail
 
 } // namespace pyish

@@ -24,11 +24,9 @@ void loads_and_dumps() {
 
 void building() {
     // [example: building]
-    Dict point;
-    point.set(str("x"), AnyObject(Int(1)));
-    point.set(str("y"), AnyObject(2.5));
-    point.set(str("label"), AnyObject(None));
-    print(json::dumps(AnyObject(List{AnyObject(point), true, "done"})));
+    Dict point{{"x", 1}, {"y", 2.5}, {"label", None}};
+    point.set("z", List{1, 2});
+    print(json::dumps(List{point, true, "done"}));
     // [end]
 }
 
@@ -55,7 +53,7 @@ void errors() {
         print("bad JSON:", str(e.what()));
     }
     try {
-        json::dumps(AnyObject(Set{1, 2}));
+        json::dumps(Set{1, 2});
     } catch (const json::JSONError& e) {
         print("can't serialize:", str(e.what()));
     }
@@ -65,7 +63,7 @@ void errors() {
 void files() {
     {
         auto setup = open("config.json", "w");
-        setup.write(str(R"({"debug": true, "workers": 4})"));
+        setup.write(R"({"debug": true, "workers": 4})");
     }
     // [example: files]
     AnyObject config = json::loads(open("config.json").read());

@@ -178,7 +178,7 @@ auto int_(Args&&...);
 template<typename T>
 AnyIterator iter(const T& value);
 inline List list() { return List(); }
-inline List list(std::initializer_list<AnyObject> items) { return List(items); }
+inline List list(std::initializer_list<detail::any_arg> items) { return List(items); }
 template<typename T>
 List list(const T& iterable);
 template<typename... Args>
@@ -202,7 +202,7 @@ List sorted(const T& iterable);
 template<typename... Args>
 auto super_(Args&&...);
 inline Tuple tuple_() { return Tuple(); }
-inline Tuple tuple_(std::initializer_list<AnyObject> items) { return Tuple(items); }
+inline Tuple tuple_(std::initializer_list<detail::any_arg> items) { return Tuple(items); }
 template<typename T>
 Tuple tuple_(const T& iterable);
 template<typename... Iterables>

@@ -36,8 +36,10 @@ compile, run and compare with the documents):
 
 | Module | Include, CMake target | Documentation |
 |---|---|---|
+| Containers and loops (`List`, `Dict`, `Set`, `range`, `sum`, ...) | `<pyish.h>`, `pyish` | [docs/containers.md](docs/containers.md) |
 | `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish` | [docs/str.md](docs/str.md) |
 | `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish` | [docs/io.md](docs/io.md) |
+| `collections` (`Counter`, `defaultdict`, `deque`, `OrderedDict`) | `<pyish/collections.h>`, `pycollections` | [modules/collections](modules/collections/README.md) |
 | `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
 | `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
@@ -64,14 +66,14 @@ int report() {
 
     Dict totals;
     for (const str& line : open("sales.csv")) {
-        auto fields = line.strip().split(str(","));
-        totals.set(fields[0], AnyObject(Int(fields[1].utf8())));
+        auto fields = line.strip().split(",");
+        totals.set(fields[0], Int(fields[1].utf8()));
     }
     log.info("%d regions", totals.size());
 
     auto out = open("totals.json", "w");
-    out.write(json::dumps(AnyObject(totals)));
-    print(str("wrote %s") % str("totals.json"));
+    out.write(json::dumps(totals));
+    print("wrote", "totals.json");
     return 0;
 }
 ```
@@ -168,3 +170,13 @@ The differential tests in `tests/differential` run `Int` arithmetic, `str` metho
 - [modules](modules): separately built extension-style modules
 - [tests](tests): test suites
 - [scripts](scripts): project utilities
+
+## Licence
+
+pyish is released under the [MIT licence](LICENSE): it may be used in open and closed software
+alike, as long as copies carry the copyright and permission notice. Two parts come from others:
+
+- `modules/json/third_party/yyjson`: [yyjson](https://github.com/ibireme/yyjson), MIT, notice in
+  `yyjson.h`. Software that ships the `json` module carries that notice too.
+- `src/unicode_tables.cpp` is generated from the Unicode Character Database, which is under the
+  [Unicode License v3](https://www.unicode.org/license.txt).

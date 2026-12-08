@@ -59,7 +59,7 @@ inline bool Bool::__bool__() const {
 }
 
 inline std::size_t Bool::__hash__() const {
-    return std::hash<bool>{}(value_);
+    return value_ ? 1 : 0;  // as the equal ints, 1 and 0
 }
 
 inline str Bool::__repr__() const {

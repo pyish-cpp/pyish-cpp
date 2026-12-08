@@ -1,5 +1,7 @@
 #include "pyish/builtins/int.h"
+#include "pyish/exceptions.h"
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <charconv>
 #include <sstream>
@@ -37,6 +39,58 @@ inline std::vector<Int::Digit> Int::to_digits_(int64_t v) {
     return result;
 }
 
+
+// A big Int can still fit: small Ints stop at 2^62, int64 at 2^63.
+inline bool Int::big_fits_int64_(int64_t& out) const noexcept {
+    const std::vector<Digit>& d = *big_;
+    if (d.size() > 2) return false;
+    uint64_t mag = d.empty() ? 0 : d[0];
+    if (d.size() == 2) mag |= static_cast<uint64_t>(d[1]) << DIGIT_BITS;
+    if (sign_ > 0 && mag <= static_cast<uint64_t>(INT64_MAX)) {
+        out = static_cast<int64_t>(mag);
+        return true;
+    }
+    if (sign_ < 0 && mag <= static_cast<uint64_t>(INT64_MAX) + 1) {
+        out = static_cast<int64_t>(uint64_t(0) - mag);
+        return true;
+    }
+    return false;
+}
+
+// The top 64 bits of the magnitude, with every lower bit folded into the lowest (a sticky
+// bit, below the 53 a double keeps), round as the whole number does; ldexp then scales.
+inline double Int::to_double() const {
+    if (is_small_) return static_cast<double>(small_value_);
+    const std::vector<Digit>& d = *big_;
+    std::size_t top = d.size();
+    while (top > 0 && d[top - 1] == 0) --top;
+    if (top == 0) return 0.0;
+    const int high_bits = 64 - __builtin_clzll(static_cast<uint64_t>(d[top - 1]));
+    const std::size_t bit_length = (top - 1) * DIGIT_BITS + static_cast<std::size_t>(high_bits);
+    uint64_t mag = 0;
+    bool sticky = false;
+    if (bit_length <= 64) {
+        for (std::size_t i = top; i > 0; --i) mag = (mag << DIGIT_BITS) | d[i - 1];
+    } else {
+        // Bits [bit_length - 64, bit_length) into mag.
+        const std::size_t shift = bit_length - 64;
+        const std::size_t word = shift / DIGIT_BITS;
+        const unsigned offset = static_cast<unsigned>(shift % DIGIT_BITS);
+        // Up to three digits cover 64 bits starting at an offset.
+        unsigned __int128 window = 0;
+        for (std::size_t i = std::min(top, word + 3); i > word; --i) {
+            window = (window << DIGIT_BITS) | d[i - 1];
+        }
+        mag = static_cast<uint64_t>(window >> offset);
+        if (offset && (static_cast<uint64_t>(window) & ((uint64_t(1) << offset) - 1))) sticky = true;
+        for (std::size_t i = 0; i < word && !sticky; ++i) sticky = d[i] != 0;
+        if (sticky) mag |= 1;
+    }
+    double result = static_cast<double>(mag);
+    if (bit_length > 64) result = std::ldexp(result, static_cast<int>(bit_length - 64));
+    if (std::isinf(result)) throw OverflowError("int too large to convert to float");
+    return sign_ < 0 ? -result : result;
+}
 
 // ——— add_ (unsigned) ———
 inline std::vector<Int::Digit> Int::add_(const std::vector<Int::Digit>& a, const std::vector<Int::Digit>& b) {
@@ -619,21 +673,28 @@ inline bool Int::__bool__() const {
 }
 
 // ——— __hash__ ———
+// Python's: the value modulo 2**61 - 1 (sys.hash_info.modulus), with the sign, and -1 made -2,
+// so an int hashes as the equal float and bool do (see Float::__hash__).
 inline std::size_t Int::__hash__() const {
-    int s = get_sign();
-    if (s == 0) return 0;
-    if (is_small_) return std::hash<int64_t>{}(small_value_);
-
-    // For big ints: use first 3 digits (Python style)
-    size_t h = 0;
-    if (big_) {
-        for (size_t i = 0; i < std::min(big_->size(), size_t(3)); ++i) {
-            h = h * 2654435761U + (*big_)[i];
+    constexpr uint64_t modulus = (uint64_t(1) << 61) - 1;
+    uint64_t h;
+    bool negative;
+    if (is_small_) {
+        negative = small_value_ < 0;
+        const uint64_t mag = negative ? uint64_t(0) - static_cast<uint64_t>(small_value_)
+                                      : static_cast<uint64_t>(small_value_);
+        h = mag < modulus ? mag : mag % modulus;
+    } else {
+        negative = sign_ < 0;
+        unsigned __int128 acc = 0;
+        for (std::size_t i = big_->size(); i > 0; --i) {
+            acc = ((acc << DIGIT_BITS) | (*big_)[i - 1]) % modulus;
         }
+        h = static_cast<uint64_t>(acc);
     }
-    // Mix sign
-    h ^= static_cast<size_t>(s);
-    return h;
+    int64_t result = negative ? -static_cast<int64_t>(h) : static_cast<int64_t>(h);
+    if (result == -1) result = -2;
+    return static_cast<std::size_t>(result);
 }
 
 // ——— __abs__ ———

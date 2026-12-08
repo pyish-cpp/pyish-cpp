@@ -59,7 +59,7 @@ inline void List::reverse() noexcept {
 }
 
 inline void List::sort() {
-    std::sort(items_.begin(), items_.end());
+    std::stable_sort(items_.begin(), items_.end());  // Python's sort is stable
 }
 
 inline List List::copy() const {

@@ -36,7 +36,7 @@ print(list(itertools::repeat("x", 3)));
 ```cpp
 print(list(itertools::chain(List{1, 2}, Tuple{"a"}, str("bc"))));
 print(list(itertools::zip_longest(List{1, 2, 3}, str("ab"))));
-print(list(itertools::zip_longest_with(AnyObject(0), List{1, 2, 3}, List{10})));
+print(list(itertools::zip_longest_with(0, List{1, 2, 3}, List{10})));
 ```
 
 <!-- output: examples/itertools_examples.cpp#combining -->
@@ -53,7 +53,7 @@ print(list(itertools::zip_longest_with(AnyObject(0), List{1, 2, 3}, List{10})));
 List letters{"a", "b", "c", "d", "e"};
 print(list(itertools::islice(letters, 1, 5, 2)));
 print(list(itertools::compress(letters, List{1, 0, 1, 0, 1})));
-print(list(itertools::enumerate(str("xyz"), Int(1))));
+print(list(itertools::enumerate(str("xyz"), 1)));
 print(list(itertools::accumulate(List{1, 2, 3, 4})));
 ```
 

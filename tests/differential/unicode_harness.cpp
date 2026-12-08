@@ -25,7 +25,7 @@ void put_mapping(const str& in, const str& out) {
 } // namespace
 
 int main() {
-    std::printf("%s\n", pyish::unicode::version);
+    std::printf("%s\n", pyish::detail::unicode::version);
     for (char32_t cp = 0; cp < 0x110000; ++cp) {
         if (cp >= 0xD800 && cp <= 0xDFFF) continue;
         const str s(std::vector<pyish::code_point>{cp});

@@ -15,14 +15,14 @@ int report() {
 
     Dict totals;
     for (const str& line : open("sales.csv")) {
-        auto fields = line.strip().split(str(","));
-        totals.set(fields[0], AnyObject(Int(fields[1].utf8())));
+        auto fields = line.strip().split(",");
+        totals.set(fields[0], Int(fields[1].utf8()));
     }
     log.info("%d regions", totals.size());
 
     auto out = open("totals.json", "w");
-    out.write(json::dumps(AnyObject(totals)));
-    print(str("wrote %s") % str("totals.json"));
+    out.write(json::dumps(totals));
+    print("wrote", "totals.json");
     return 0;
 }
 // [end]
@@ -57,7 +57,7 @@ void logging_example() {
     auto& stdout_handler = logging::getLogger("app.db");
     stdout_handler.set_propagate(false);
     auto console = std::make_shared<logging::StreamHandler>(sys::stdout_());
-    console->setFormatter(std::make_shared<logging::Formatter>(str("%(levelname)s %(message)s")));
+    console->setFormatter(logging::Formatter("%(levelname)s %(message)s"));
     stdout_handler.addHandler(console);
     stdout_handler.setLevel(logging::INFO);
     const int n = 120;

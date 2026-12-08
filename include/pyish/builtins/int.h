@@ -78,11 +78,23 @@ public:
     // Instance method to expose internal state
     bool is_small() const { return is_small_; }
 
-    // Helper to get value as int64_t (only safe if is_small())
+    // The value as int64_t; throws std::overflow_error if it does not fit.
     int64_t to_int64() const {
-        if (!is_small_) throw std::overflow_error("Int too large for int64");
-        return small_value_;
+        int64_t v;
+        if (!fits_int64(v)) throw std::overflow_error("Int too large for int64");
+        return v;
     }
+    // Stores the value in out and returns true if it fits in int64_t.
+    bool fits_int64(int64_t& out) const noexcept {
+        if (is_small_) {
+            out = small_value_;
+            return true;
+        }
+        return big_fits_int64_(out);
+    }
+    // Python's float(i): correctly rounded (half to even); OverflowError("int too large to
+    // convert to float") past the largest double.
+    double to_double() const;
 
 
 private:
@@ -92,6 +104,7 @@ private:
     bool is_small_ = true;
 
     // Static helpers
+    bool big_fits_int64_(int64_t& out) const noexcept;
     static std::vector<Digit> to_digits_(int64_t v);
     static std::vector<Digit> add_(const std::vector<Digit>& a, const std::vector<Digit>& b);
     static std::vector<Digit> sub_unsigned_(const std::vector<Digit>& a, const std::vector<Digit>& b);

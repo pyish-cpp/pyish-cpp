@@ -1,6 +1,10 @@
 #include "pyish.h"
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 using namespace pyish;
 
 TEST(StrTest, ConstructorsAndCoreAccess) {
@@ -158,7 +162,16 @@ TEST(StrTest, ReplaceSplitAndJoin) {
     EXPECT_THROW((void)str("abc").partition(""), ValueError);
     EXPECT_THROW((void)str("abc").rpartition(""), ValueError);
 
-    EXPECT_EQ(str::join({str("a"), str("b"), str("c")}, "-").utf8(), "a-b-c");
+    EXPECT_EQ(str("-").join({"a", "b", "c"}).utf8(), "a-b-c");
+    EXPECT_EQ(str(", ").join(std::vector<str>{"x"}).utf8(), "x");
+    EXPECT_EQ(str("").join(List{"a", "b"}).utf8(), "ab");
+    EXPECT_EQ(str("/").join(Tuple{"usr", "lib"}).utf8(), "usr/lib");
+    try {
+        (void)str("-").join(List{"a", 1});
+        FAIL() << "joined an int";
+    } catch (const TypeError& e) {
+        EXPECT_EQ(std::string(e.what()), "sequence item 1: expected str instance, int found");
+    }
 }
 
 TEST(StrTest, FormatAndFormatMap) {
@@ -413,4 +426,38 @@ TEST(StrTest, PercentFormatting) {
     EXPECT_EQ(str("%x").__mod__(Int(255)).utf8(), "ff");
     EXPECT_THROW((void)(str("%s %s") % 1), TypeError);
     EXPECT_THROW((void)(str("%(missing)s") % values), KeyError);
+}
+
+// The code-point index is built lazily inside const methods. Threads that read one str at
+// once race to build it; exactly one table is kept and every reader sees it whole. Run the
+// suite under -fsanitize=thread to check the race itself.
+TEST(StrTest, ThreadsMayReadOneStrAtOnce) {
+    const std::vector<str> texts = {
+        str("caf\u00e9 na\u00efve \u00fcber"),         // Latin-1 table
+        str("Hello, \u4e16\u754c! \u0391\u03b2\u03b3"),  // UCS-2 table
+        str("emoji \U0001F600 and \U0001F680"),           // UCS-4 table
+        str("plain ascii text"),
+    };
+    for (int round = 0; round < 200; ++round) {
+        std::vector<str> fresh(texts.begin(), texts.end());  // copies start without a table
+        std::atomic<bool> go{false};
+        std::atomic<int> wrong{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 8; ++t) {
+            threads.emplace_back([&, t] {
+                while (!go.load()) {}
+                for (std::size_t i = 0; i < fresh.size(); ++i) {
+                    const str& s = fresh[(i + t) % fresh.size()];
+                    const str& ref = texts[(i + t) % fresh.size()];
+                    if (s.length() != ref.length()) ++wrong;
+                    if (s.char_at(s.length() - 1) != ref.char_at(ref.length() - 1)) ++wrong;
+                    if (s.find(ref) != 0) ++wrong;  // checks the text is well-formed
+                    if (str(s) != ref) ++wrong;  // copying reads the word too
+                }
+            });
+        }
+        go = true;
+        for (auto& thread : threads) thread.join();
+        EXPECT_EQ(wrong.load(), 0) << "round " << round;
+    }
 }

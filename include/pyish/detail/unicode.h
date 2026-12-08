@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace pyish::unicode {
+namespace pyish::detail::unicode {
 
 // The Unicode version of the tables, e.g. "16.0.0".
 extern const char version[];
@@ -66,4 +66,4 @@ std::string to_title(std::string_view utf8);
 std::string to_capitalized(std::string_view utf8);
 std::string to_swapcase(std::string_view utf8);
 
-} // namespace pyish::unicode
+} // namespace pyish::detail::unicode

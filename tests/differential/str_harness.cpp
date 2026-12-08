@@ -141,6 +141,7 @@ int main(int argc, char** argv) {
             emit("count", i, j, [&] { return std::to_string(s.count(p)); });
             emit("replace", i, j, [&] { return hex(s.replace(p, str("<>"))); });
             emit("replace_max1", i, j, [&] { return hex(s.replace(p, str("#"), 1)); });
+            emit("join_split", i, j, [&] { return hex(p.join(s.split())); });
             emit("replace_upper", i, j, [&] { return hex(s.replace(p, p.upper())); });
             emit("replace_e_acute", i, j, [&] { return hex(s.replace(p, str("\u00e9"))); });
             emit("replace_e_acute_max2", i, j, [&] { return hex(s.replace(p, str("\u00e9"), 2)); });

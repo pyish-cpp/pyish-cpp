@@ -8,7 +8,8 @@ namespace pyish {
 class ObjectKey : public object<ObjectKey> {
 public:
     ObjectKey() = default;
-    explicit ObjectKey(AnyObject value);
+    explicit ObjectKey(AnyObject&& value);
+    explicit ObjectKey(const AnyObject& value);
 
     ObjectKey(const NoneType& value);
     ObjectKey(const Bool& value);

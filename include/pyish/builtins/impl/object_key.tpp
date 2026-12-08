@@ -2,8 +2,11 @@
 
 namespace pyish {
 
-inline ObjectKey::ObjectKey(AnyObject value)
+inline ObjectKey::ObjectKey(AnyObject&& value)
     : value_(std::move(value)), hash_(value_.hash()) {}
+
+inline ObjectKey::ObjectKey(const AnyObject& value)
+    : value_(value), hash_(value_.hash()) {}
 
 inline ObjectKey::ObjectKey(const NoneType& value)
     : ObjectKey(AnyObject(value)) {}

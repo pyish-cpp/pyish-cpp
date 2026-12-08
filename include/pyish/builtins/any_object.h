@@ -13,6 +13,7 @@
 #include <typeindex>
 #include <utility>
 #include <variant>
+#include <vector>
 #include <cstdint>
 
 namespace pyish {
@@ -190,10 +191,52 @@ private:
 
     const concept_t* heap_() const noexcept;
 
+    static constexpr bool is_number_(std::size_t index) noexcept {
+        return index == BoolIndex || index == IntIndex || index == FloatIndex;
+    }
+    // -1, 0 or 1 as a is less than, equal to or greater than b; 2 if unordered (a NaN).
+    static int compare_numbers_(const AnyObject& a, const AnyObject& b);
+    // Python's TypeError for a < b between types that do not order (str and int, ...).
+    [[noreturn]] static void throw_not_orderable_(const AnyObject& a, const AnyObject& b);
+
     [[noreturn]] static void throw_type_mismatch_();
 
     std::variant<NoneType, Bool, Int, Float, str, heap_ptr> value_;
 };
+
+namespace detail {
+
+// An element of a List{...} or Tuple{...} literal: it refers to the argument as written, so the
+// container builds each AnyObject straight from it (moving a temporary) instead of copying it
+// out of an initializer_list<AnyObject>, whose elements are const. The arguments outlive the
+// container's constructor, since they live to the end of the full expression.
+class any_arg {
+public:
+    template<typename T,
+        typename U = std::remove_cv_t<std::remove_reference_t<T>>,
+        typename = std::enable_if_t<!std::is_same_v<U, any_arg> && std::is_convertible_v<T&&, AnyObject>>>
+    any_arg(T&& value) noexcept
+        : ptr_(const_cast<void*>(static_cast<const void*>(std::addressof(value)))),
+          append_(&append_from<std::remove_reference_t<T>, std::is_rvalue_reference_v<T&&>>) {}
+
+    // Appends the AnyObject for this argument to items, built in place.
+    void append_to(std::vector<AnyObject>& items) const { append_(ptr_, items); }
+
+private:
+    template<typename V, bool Move>
+    static void append_from(void* p, std::vector<AnyObject>& items) {
+        if constexpr (Move && !std::is_const_v<V>) {
+            items.emplace_back(std::move(*static_cast<V*>(p)));
+        } else {
+            items.emplace_back(*static_cast<const V*>(p));
+        }
+    }
+
+    void* ptr_;
+    void (*append_)(void*, std::vector<AnyObject>&);
+};
+
+} // namespace detail
 
 } // namespace pyish
 

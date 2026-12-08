@@ -396,3 +396,15 @@ TEST(IntTest, EqualValuesShareRepresentationAndHash) {
     EXPECT_EQ(min_small.to_int64(), Int::MIN_SMALL);
     EXPECT_FALSE((Int(Int::MAX_SMALL) + Int(1)).is_small());
 }
+
+// Small Ints stop at 2^62; every value that fits in int64 still converts.
+TEST(IntTest, ToInt64CoversTheWholeRange) {
+    const long long max = std::numeric_limits<long long>::max();
+    const long long min = std::numeric_limits<long long>::min();
+    for (long long v : {max, max - 1, min, min + 1, (1LL << 62), -(1LL << 62) - 1}) {
+        EXPECT_EQ(Int(v).to_int64(), v);
+    }
+    EXPECT_THROW((void)(Int(max) + Int(1)).to_int64(), std::overflow_error);
+    EXPECT_EQ((Int(min) + Int(0)).to_int64(), min);
+    EXPECT_THROW((void)(Int(min) - Int(1)).to_int64(), std::overflow_error);
+}

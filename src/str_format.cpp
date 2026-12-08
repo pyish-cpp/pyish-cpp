@@ -12,10 +12,7 @@
 
 namespace pyish {
 
-namespace {
-
-// The Python name of a value's type, for error messages.
-std::string python_type_name(const AnyObject& value) {
+std::string detail::python_type_name(const AnyObject& value) {
     if (value.is<NoneType>()) return "NoneType";
     if (value.is<Bool>()) return "bool";
     if (value.is<Int>()) return "int";
@@ -31,6 +28,10 @@ std::string python_type_name(const AnyObject& value) {
     if (value.is<Range>()) return "range";
     return value.type_name();
 }
+
+namespace {
+
+using detail::python_type_name;
 
 enum flag : unsigned { left = 1, sign = 2, blank = 4, alternate = 8, zero = 16 };
 
@@ -452,6 +453,28 @@ str str::operator%(const AnyObject& args) const {
 }
 
 str str::operator%(const Tuple& args) const { return percent_format(utf8_data_, nullptr, &args); }
+
+namespace {
+
+template<typename Sequence>
+std::vector<str> str_items(const Sequence& parts) {
+    std::vector<str> items;
+    items.reserve(parts.size());
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const AnyObject& item = parts.at(i);
+        if (!item.is<str>()) {
+            throw TypeError("sequence item " + std::to_string(i) + ": expected str instance, " +
+                python_type_name(item) + " found");
+        }
+        items.push_back(item.as<str>());
+    }
+    return items;
+}
+
+} // namespace
+
+str str::join(const List& parts) const { return join(str_items(parts)); }
+str str::join(const Tuple& parts) const { return join(str_items(parts)); }
 
 str detail::percent_format(std::string_view format, format_lookup lookup, const void* context) {
     return pyish::percent_format(format, nullptr, nullptr, lookup, context);

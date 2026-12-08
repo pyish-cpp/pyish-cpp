@@ -2,7 +2,7 @@
 // 310 records, 367 extended code points, 101108 bytes of tables.
 #include "pyish/detail/unicode.h"
 
-namespace pyish::unicode {
+namespace pyish::detail::unicode {
 
 static_assert(shift == 6, "regenerate the tables: unicode.h and the tables disagree");
 
@@ -3273,4 +3273,4 @@ extern const char32_t extended[367] = {
     1387, 1396, 1387, 1358, 1350, 1358, 1398, 1406, 1398, 1348, 1341, 1348, 1389, 1396, 1389,
 };
 
-} // namespace pyish::unicode
+} // namespace pyish::detail::unicode

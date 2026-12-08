@@ -210,7 +210,7 @@ def main():
 // {len(records)} records, {len(extended)} extended code points, {size} bytes of tables.
 #include "pyish/detail/unicode.h"
 
-namespace pyish::unicode {{
+namespace pyish::detail::unicode {{
 
 static_assert(shift == {shift}, "regenerate the tables: unicode.h and the tables disagree");
 
@@ -226,7 +226,7 @@ extern const record records[{len(records)}] = {{
 
 {c_array("char32_t", "extended", extended or [0])}
 
-}} // namespace pyish::unicode
+}} // namespace pyish::detail::unicode
 """
     with open(args.output, "w", encoding="utf-8") as f:
         f.write(text)

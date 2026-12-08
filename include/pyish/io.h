@@ -63,6 +63,33 @@ private:
 
 namespace detail {
 struct file;         // the OS file and its buffers, defined in src/io.cpp
+
+// Calls fn on each item of a C++ range or of a pyish sequence (size() and at()).
+template<typename Items, typename Fn>
+void each_item(const Items& items, Fn&& fn) {
+    if constexpr (requires { items.begin(); }) {
+        for (const auto& item : items) fn(item);
+    } else {
+        for (std::size_t i = 0; i < items.size(); ++i) fn(items.at(i));
+    }
+}
+
+// An item as T: itself, or the T an AnyObject holds (else Python's TypeError).
+template<typename T, typename Item>
+const T& item_as(const Item& item, const char* what) {
+    if constexpr (requires { item.template is<T>(); }) {
+        if (!item.template is<T>()) {
+            if constexpr (std::is_same_v<T, str>) {
+                throw TypeError(std::string(what) + " argument must be str, not " + pyish::detail::python_type_name(item));
+            } else {
+                throw TypeError(std::string(what) + " is required, not '" + pyish::detail::python_type_name(item) + "'");
+            }
+        }
+        return item.template as<T>();
+    } else {
+        return item;
+    }
+}
 struct file_access;  // src/io.cpp's way in
 }
 
@@ -121,9 +148,10 @@ public:
     std::vector<str> readlines(std::int64_t hint = -1);
     // Returns the number of characters written, as Python does.
     std::size_t write(const str& text);
+    // Any sequence of str: a std::vector<str>, a List or Tuple of str, ...
     template<typename Lines>
     void writelines(const Lines& lines) {
-        for (const auto& line : lines) write(line);
+        detail::each_item(lines, [&](const auto& line) { write(detail::item_as<str>(line, "write()")); });
     }
 
     // tell() is the byte offset; seek() takes a tell() value, or 0 with whence 1 or 2.
@@ -181,7 +209,7 @@ public:
     std::size_t write(const ByteArray& data);
     template<typename Lines>
     void writelines(const Lines& lines) {
-        for (const auto& line : lines) write(line);
+        detail::each_item(lines, [&](const auto& line) { write(detail::item_as<Bytes>(line, "a bytes-like object")); });
     }
 
     std::int64_t seek(std::int64_t offset, int whence = 0);

@@ -22,7 +22,10 @@ public:
     using size_type = std::size_t;
 
     Tuple() = default;
-    Tuple(std::initializer_list<AnyObject> items) : items_(items) {}
+    Tuple(std::initializer_list<detail::any_arg> items) {
+        items_.reserve(items.size());
+        for (const detail::any_arg& item : items) item.append_to(items_);
+    }
     explicit Tuple(std::vector<AnyObject> items) : items_(std::move(items)) {}
 
     size_type size() const noexcept { return items_.size(); }
@@ -46,6 +49,12 @@ public:
     str __repr__() const;
     str __str__() const;
     AnyIterator __iter__() const;
+
+    // for (const auto& item : tuple)
+    using const_iterator = std::vector<AnyObject>::const_iterator;
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept { return items_.begin(); }
+    const_iterator end() const noexcept { return items_.end(); }
 
 private:
     std::vector<AnyObject> items_;
