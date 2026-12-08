@@ -27,3 +27,5 @@ install(FILES include/pyish/logging.h
 add_subdirectory(tests)
 
 add_subdirectory(benchmarks)
+
+add_subdirectory(examples)

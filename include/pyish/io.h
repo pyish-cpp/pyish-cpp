@@ -294,7 +294,26 @@ inline void apply_keyword(print_options& options, const T& arg) {
 
 void append_float(std::string& out, double value);  // as Python's str(float)
 
-// Appends str(value), as print() shows it.
+template<typename T>
+struct is_vector : std::false_type {};
+template<typename T, typename A>
+struct is_vector<std::vector<T, A>> : std::true_type {};
+
+template<typename T>
+void append_text(std::string& out, const T& value);
+
+// Appends repr(value), as a list shows its items.
+template<typename T>
+inline void append_repr(std::string& out, const T& value) {
+    if constexpr (requires { value.repr(); }) {
+        out += value.repr().utf8_ref();
+    } else {
+        append_text(out, value);
+    }
+}
+
+// Appends str(value), as print() shows it. A std::vector (what split() and readlines() return
+// for Python's lists) shows as a list.
 template<typename T>
 inline void append_text(std::string& out, const T& value) {
     using U = std::remove_cv_t<std::remove_reference_t<T>>;
@@ -314,6 +333,13 @@ inline void append_text(std::string& out, const T& value) {
         append_float(out, static_cast<double>(value));
     } else if constexpr (requires { value.to_str(); }) {
         out += value.to_str().utf8_ref();
+    } else if constexpr (is_vector<U>::value) {
+        out += '[';
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            if (i > 0) out += ", ";
+            append_repr(out, value[i]);
+        }
+        out += ']';
     } else {
         static_assert(!sizeof(U), "print: no str() for this type");
     }

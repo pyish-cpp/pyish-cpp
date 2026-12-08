@@ -228,7 +228,11 @@ public:
         } else if (value.is<Float>()) {
             const double real = value.as<Float>().value();
             if (!std::isfinite(real)) {
-                throw JSONError("json.dumps failed: nan or inf number is not allowed");
+                // As Python's json.dumps (allow_nan=True): JavaScript's names.
+                if (std::isnan(real)) put("NaN", 3);
+                else if (real > 0) put("Infinity", 8);
+                else put("-Infinity", 9);
+                return;
             }
             yyjson_mut_val num;
             yyjson_mut_set_real(&num, real);
@@ -359,7 +363,7 @@ AnyObject loads(const str& text) {
 
 AnyObject loads(const std::string& text) {
     yyjson_read_err err{};
-    DocPtr doc(yyjson_read_opts(const_cast<char*>(text.data()), text.size(), YYJSON_READ_BIGNUM_AS_RAW, nullptr, &err));
+    DocPtr doc(yyjson_read_opts(const_cast<char*>(text.data()), text.size(), YYJSON_READ_BIGNUM_AS_RAW | YYJSON_READ_ALLOW_INF_AND_NAN, nullptr, &err));
     if (!doc) {
         throw JSONDecodeError(std::string("json.loads failed: ") + (err.msg ? err.msg : "unknown error"));
     }

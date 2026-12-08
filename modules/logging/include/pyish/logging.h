@@ -418,15 +418,16 @@ private:
 Logger& getLogger(const str& name = str());
 Logger& root();
 
-// Python's basicConfig keyword arguments.
+// Python's basicConfig keyword arguments. Designated initializers must follow this order:
+//     basicConfig({.level = INFO, .format = "...", .stream = &sys::stdout_()});
 struct BasicConfig {
-    std::optional<str> filename;
-    str filemode = str("a");
+    std::optional<int> level;
     std::optional<str> format;
     std::optional<str> datefmt;
     char style = '%';
-    std::optional<int> level;
     io::TextIOWrapper* stream = nullptr;
+    std::optional<str> filename;
+    str filemode = str("a");
     std::vector<std::shared_ptr<Handler>> handlers;
     bool force = false;
     std::optional<str> encoding;

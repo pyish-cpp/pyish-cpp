@@ -29,103 +29,94 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - `Range` and `Slice`
 - Type-erased `AnyObject` and `AnyIterator`
 - Builtin-style helpers like `repr`, `len`, `hash`, `iter`, `next`, `sorted`, `reversed`, `enumerate`, `zip`
-- `io`: `open` for text and binary files, `print`, `input`, and `sys.stdin` / `stdout` / `stderr`
-- An `itertools` module under `modules/itertools`
-- A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
-- A `logging` module under `modules/logging` (`#include <pyish/logging.h>`): loggers, handlers, formatters, filters, `basicConfig` and `config::dictConfig`
-- A `time` module under `modules/time` (`#include <pyish/time.h>`): clocks, `struct_time`, `gmtime` / `localtime` / `mktime`, `strftime`, `asctime` / `ctime` and the local time zone, compared with CPython across time zones
+- `open`, `print` and `input`, and `sys.stdin` / `stdout` / `stderr`
 
-`str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`). Methods that work on bytes (split, strip, replace, slicing) only need to know the text is well-formed, which is checked once and cached, so they never build the table.
+and these standard library modules, each with its own documentation and examples (which the tests
+compile, run and compare with the documents):
 
-`str % args` is Python's printf-style formatting (`str("%s: %d rows") % Tuple{name, n}`, `%(key)s` with a `Dict`), with CPython's conversions, flags and error messages; a differential test compares about 24,000 formats and arguments with CPython.
+| Module | Include, CMake target | Documentation |
+|---|---|---|
+| `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish` | [docs/str.md](docs/str.md) |
+| `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish` | [docs/io.md](docs/io.md) |
+| `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
+| `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
+| `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
+| `time` | `<pyish/time.h>`, `pytime` | [modules/time](modules/time/README.md) |
 
-Character properties and case mappings (`isalpha`, `upper`, `casefold`, `title`, ...) come from Unicode 16.0 tables built with CPython's rules, so they match Python 3.14 on every code point. The tables are compiled into the `pyish` shared library rather than a header, so they cost nothing per compiled file. `scripts/gen_unicode_tables.py` regenerates `src/unicode_tables.cpp` for another Unicode version.
-
-Some Python features are intentionally incomplete or still represented as `Unsupported`. This is expected: the project is being built around the pieces that are most useful for real library work.
+Their behavior is Python's, checked against CPython by differential tests, and they are faster
+than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
+`Unsupported`; each document lists what is not there yet.
 
 ## Example
 
 ```cpp
-#include <pyish.h>
+#include <json.h>
+#include <pyish/logging.h>
 
 using namespace pyish;
+```
 
-int main() {
-    Dict payload{
-        {"name", "example"},
-        {"count", 3},
-        {"values", List{1, 2, 3}},
-        {"enabled", true},
-    };
+<!-- example: docs/examples/readme_examples.cpp#overview -->
+```cpp
+int report() {
+    logging::basicConfig({.level = logging::INFO});
+    auto& log = logging::getLogger("report");
 
-    auto keys = payload.keys();
-    auto it = iter(keys);
-
-    while (true) {
-        try {
-            AnyObject key = next(it);
-        } catch (const StopIteration&) {
-            break;
-        }
+    Dict totals;
+    for (const str& line : open("sales.csv")) {
+        auto fields = line.strip().split(str(","));
+        totals.set(fields[0], AnyObject(Int(fields[1].utf8())));
     }
+    log.info("%d regions", totals.size());
+
+    auto out = open("totals.json", "w");
+    out.write(json::dumps(AnyObject(totals)));
+    print(str("wrote %s") % str("totals.json"));
+    return 0;
 }
 ```
 
-## JSON
-
-```cpp
-#include <json.h>
-
-using namespace pyish;
-
-AnyObject value = json::loads(R"({"name": "example", "values": [1, 2, 3]})");
-const Dict& object = value.as<Dict>();
-Int first = object.at("values").as<List>().at(0).as<Int>();
-
-str text = json::dumps(value);  // {"name":"example","values":[1,2,3]}
+<!-- output: docs/examples/readme_examples.cpp#overview -->
+```text
+wrote totals.json
+{"north":120,"south":95}
 ```
 
-Parsed JSON becomes ordinary `pyish` values, so it can be inspected and modified like any other `Dict` or `List`, and `dumps` serializes the same object graph. Behavior follows Python's `json` where it matters: integers of any size stay exact, and duplicate keys keep the last value.
+## str
 
-On a 452 KB benchmark document, `loads` takes about 1.0 ms and `dumps` about 0.4 ms in a Release build, roughly 3x and 8x faster than CPython's `json` (`modules/json/benchmarks`).
+<!-- example: docs/examples/readme_examples.cpp#str -->
+```cpp
+str s("Grüße, 世界!");
+s.length();                                   // 10 characters
+s.upper();                                    // "GRÜSSE, 世界!"
+str("%s: %.2f") % Tuple{"ratio", 0.125};      // "ratio: 0.12"
+```
+
+`str` stores UTF-8 with a code-point index built on first use, as CPython does (PEP 393); its
+Unicode data matches Python 3.14 on every code point. See [docs/str.md](docs/str.md).
 
 ## Files and printing
 
+<!-- example: docs/examples/readme_examples.cpp#files -->
 ```cpp
-auto f = open("data.txt");                  // text: str in and out
-for (const str& line : f) {
-    print(line.strip(), kw::end = "");      // Python's keyword arguments are in pyish::kw
-}
-
-auto out = open("out.txt", "w", -1, "latin-1");   // open(file, mode, buffering, encoding,
-out.write(str("café\n"));                         //      errors, newline, closefd)
-
-auto image = open<Bytes>("logo.png");       // binary: Bytes in and out
-Bytes header = image.read(8);
+for (const str& line : open("data.txt")) print(line.strip());
+auto image = open<Bytes>("logo.png");         // binary: Bytes in and out
+print("a", "b", kw::sep = ", ");              // Python's keyword arguments, in pyish::kw
 ```
 
-`open` takes Python's modes, encodings (`utf-8`, `ascii`, `latin-1`), error handlers and newline modes, and raises Python's exceptions with Python's messages (`FileNotFoundError: [Errno 2] No such file or directory: 'x'`). Because C++ needs one return type per call, text and binary files are told apart by type: `open(...)` returns a text file, `open<Bytes>(...)` a binary one. Files close when they go out of scope. `print` writes `str()` of its arguments to `sys::stdout_()` by default (the `_` because `stdout` is a C macro).
-
-Reading checks the bytes once as they arrive, and each line is copied out already known to be ASCII or well-formed UTF-8, so `str` methods on it never check it again. Iterating lines, `read()`, `readlines()`, writing and `print` are all faster than CPython 3.14 on a 21 MB file, from 1.1x (`readlines()`) to 4x (`print`) (`tests/benchmarks/io.b.cpp`, `python_io.py`). `tests/differential/check_io.py` reads and writes random files, with ill-formed bytes and every kind of newline, through every codec, handler and newline mode with tiny buffers, and compares each result with CPython.
+Python's modes, encodings, error handlers, newline modes and exceptions. See [docs/io.md](docs/io.md).
 
 ## Logging
 
+<!-- example: docs/examples/readme_examples.cpp#logging -->
 ```cpp
-#include <pyish/logging.h>
-
-namespace logging = pyish::logging;
-
-logging::basicConfig({.level = logging::INFO, .format = "%(asctime)s %(levelname)s %(name)s: %(message)s"});
 auto& log = logging::getLogger("app.db");
-log.info("loaded %d rows from %s", n, path);    // formatted only if emitted
-log.debug("cache %r", key);                     // disabled: one comparison, 1.6 ns
-
-try { ... } catch (...) { log.exception("query failed"); }
+log.info("loaded %d rows from %s", n, path);  // formatted only if emitted
+log.debug("cache %r", key);                   // disabled: one comparison, 1.6 ns
 ```
 
-Python's logging: the logger hierarchy and propagation, levels, `Filter`s, `Formatter` with Python's record attributes (`%(levelname)-8s`, `%(asctime)s`, ...), `StreamHandler`, `FileHandler`, `NullHandler`, `handlers::RotatingFileHandler`, `basicConfig`, `disable`, `lastResort`, and `config::dictConfig` (so a configuration can come from JSON). Messages use Python's lazy `%` formatting; keyword arguments are `kw::exc_info`, `kw::extra` and `kw::stack_info`. Records know their call site through `std::source_location`. As C++ has no tracebacks, an exception is shown as its type and message.
-
-`modules/logging/tests/check_logging.py` runs scenarios (configuration, hierarchies, filters, formats, errors, `dictConfig`, rotation) with pyish and CPython and compares stdout, stderr and the files written. Calls are 2.6x (to a file) to 48x (disabled) faster than CPython 3.14 (`modules/logging/benchmarks`).
+Loggers, handlers, formatters, filters, `basicConfig` and `dictConfig`, as Python's. See
+[modules/logging](modules/logging/README.md).
 
 ## Attributes
 
@@ -165,9 +156,9 @@ cd build
 ctest --output-on-failure
 ```
 
-`build/tests/benchmarks/str_benchmarks` times common `str` operations and `io_benchmarks` file reading and writing (`tests/benchmarks/python_str.py` and `python_io.py` time the same in CPython), and `build/modules/json/benchmarks/json_benchmarks` the json module.
+`build/tests/benchmarks/str_benchmarks` times common `str` operations and `io_benchmarks` file reading and writing (`tests/benchmarks/python_str.py` and `python_io.py` time the same in CPython); each module's `benchmarks` directory does the same for it.
 
-The differential tests in `tests/differential` run `Int` arithmetic, `str` methods and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython. `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
+The differential tests in `tests/differential` run `Int` arithmetic, `str` methods, `%` formatting and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython; `time` and `logging` have their own, in their modules' `tests`. Every example in this README, `docs/` and the modules' READMEs is compiled, run and compared with the document (`scripts/check_examples.py`). `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
 ## Project Layout
 

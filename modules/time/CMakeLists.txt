@@ -25,3 +25,5 @@ install(FILES include/pyish/time.h
 )
 
 add_subdirectory(tests)
+
+add_subdirectory(examples)
