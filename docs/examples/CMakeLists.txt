@@ -1,6 +1,6 @@
 # The examples in docs/*.md, built and checked against the documents.
 find_package(Python3 COMPONENTS Interpreter)
-foreach(name io str)
+foreach(name containers io str)
     add_executable(${name}_doc_examples ${name}_examples.cpp)
     target_link_libraries(${name}_doc_examples PRIVATE pyish)
     if(Python3_Interpreter_FOUND)

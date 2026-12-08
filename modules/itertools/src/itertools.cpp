@@ -266,23 +266,7 @@ bool ZipLongestIterator::__bool__() const {
 }
 
 AnyObject add_objects(const AnyObject& lhs, const AnyObject& rhs) {
-    if ((lhs.is<Int>() || lhs.is<Bool>()) && (rhs.is<Int>() || rhs.is<Bool>())) {
-        const long long left = lhs.is<Int>() ? lhs.as<Int>().to_int64() : (lhs.as<Bool>().value() ? 1LL : 0LL);
-        const long long right = rhs.is<Int>() ? rhs.as<Int>().to_int64() : (rhs.as<Bool>().value() ? 1LL : 0LL);
-        return AnyObject(Int(left + right));
-    }
-    if ((lhs.is<Float>() || lhs.is<Int>() || lhs.is<Bool>()) &&
-        (rhs.is<Float>() || rhs.is<Int>() || rhs.is<Bool>())) {
-        const double left = lhs.is<Float>() ? lhs.as<Float>().value() :
-            (lhs.is<Int>() ? static_cast<double>(lhs.as<Int>().to_int64()) : (lhs.as<Bool>().value() ? 1.0 : 0.0));
-        const double right = rhs.is<Float>() ? rhs.as<Float>().value() :
-            (rhs.is<Int>() ? static_cast<double>(rhs.as<Int>().to_int64()) : (rhs.as<Bool>().value() ? 1.0 : 0.0));
-        return AnyObject(Float(left + right));
-    }
-    if (lhs.is<str>() && rhs.is<str>()) {
-        return AnyObject(lhs.as<str>() + rhs.as<str>());
-    }
-    throw TypeError("unsupported operand type(s) for +");
+    return pyish::detail::add_objects(lhs, rhs);
 }
 
 } // namespace pyish::itertools::detail

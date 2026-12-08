@@ -1,5 +1,5 @@
 # Build test executable
-add_executable(builtins int.t.cpp float.t.cpp bool.t.cpp tuple.t.cpp list.t.cpp dict.t.cpp range.t.cpp slice.t.cpp set.t.cpp bytes.t.cpp object_key.t.cpp builtins.t.cpp)
+add_executable(builtins int.t.cpp float.t.cpp bool.t.cpp tuple.t.cpp list.t.cpp dict.t.cpp range.t.cpp slice.t.cpp set.t.cpp bytes.t.cpp object_key.t.cpp builtins.t.cpp iteration.t.cpp numeric.t.cpp)
 
 # Add include directory to pyish library
 target_include_directories(builtins PUBLIC

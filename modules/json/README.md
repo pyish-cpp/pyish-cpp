@@ -36,16 +36,14 @@ Any pyish value made of those types can be written:
 
 <!-- example: examples/json_examples.cpp#building -->
 ```cpp
-Dict point;
-point.set(str("x"), AnyObject(Int(1)));
-point.set(str("y"), AnyObject(2.5));
-point.set(str("label"), AnyObject(None));
-print(json::dumps(AnyObject(List{AnyObject(point), true, "done"})));
+Dict point{{"x", 1}, {"y", 2.5}, {"label", None}};
+point.set("z", List{1, 2});
+print(json::dumps(List{point, true, "done"}));
 ```
 
 <!-- output: examples/json_examples.cpp#building -->
 ```text
-[{"x":1,"y":2.5,"label":null},true,"done"]
+[{"x":1,"y":2.5,"label":null,"z":[1,2]},true,"done"]
 ```
 
 ## Numbers
@@ -92,7 +90,7 @@ try {
     print("bad JSON:", str(e.what()));
 }
 try {
-    json::dumps(AnyObject(Set{1, 2}));
+    json::dumps(Set{1, 2});
 } catch (const json::JSONError& e) {
     print("can't serialize:", str(e.what()));
 }

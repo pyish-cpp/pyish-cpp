@@ -10,8 +10,8 @@ TEST(SetTest, BasicMutationAndContainment) {
     EXPECT_TRUE(values.__contains__("x"));
     EXPECT_EQ(values.to_string(), "{1, \"x\"}");
 
-    values.add(true);
-    EXPECT_EQ(values.to_string(), "{1, \"x\", True}");
+    values.add(true);  // True == 1: already there, as in Python
+    EXPECT_EQ(values.to_string(), "{1, \"x\"}");
     EXPECT_TRUE(values.discard("x"));
     EXPECT_FALSE(values.contains("x"));
     EXPECT_FALSE(values.discard("x"));

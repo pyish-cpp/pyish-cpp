@@ -1,0 +1,2 @@
+add_executable(collections_benchmarks collections.b.cpp)
+target_link_libraries(collections_benchmarks PRIVATE pycollections)

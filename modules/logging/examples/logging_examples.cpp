@@ -51,12 +51,12 @@ void handlers() {
     jobs.setLevel(logging::DEBUG);
 
     auto console = std::make_shared<logging::StreamHandler>(sys::stdout_());
-    console->setFormatter(std::make_shared<logging::Formatter>(str("[%(levelname)-7s] %(message)s")));
+    console->setFormatter(logging::Formatter("[%(levelname)-7s] %(message)s"));
     console->setLevel(logging::INFO);
     jobs.addHandler(console);
 
-    auto file = std::make_shared<logging::FileHandler>(str("jobs.log"), str("w"));
-    file->setFormatter(std::make_shared<logging::Formatter>(str("%(levelname)s %(name)s %(message)s")));
+    auto file = std::make_shared<logging::FileHandler>("jobs.log", "w");
+    file->setFormatter(logging::Formatter("%(levelname)s %(name)s %(message)s"));
     file->addFilter([](const logging::LogRecord& r) { return r.levelno != logging::WARNING; });
     jobs.addHandler(file);
 
@@ -72,12 +72,11 @@ void exceptions_and_extra() {
     auto& out = logging::getLogger("payments");
     out.set_propagate(false);
     auto console = std::make_shared<logging::StreamHandler>(sys::stdout_());
-    console->setFormatter(std::make_shared<logging::Formatter>(str("%(levelname)s %(message)s (user=%(user)s)")));
+    console->setFormatter(logging::Formatter("%(levelname)s %(message)s (user=%(user)s)"));
     out.addHandler(console);
     // [example: exceptions-and-extra]
     auto& log = logging::getLogger("payments");
-    Dict context;
-    context.set(str("user"), AnyObject(str("ann")));
+    Dict context{{"user", "ann"}};
     try {
         throw ValueError("card declined");
     } catch (...) {
@@ -89,16 +88,12 @@ void exceptions_and_extra() {
 
 void times() {
     // [example: times]
-    Dict fields;
-    fields.set(str("msg"), AnyObject(str("job %s done")));
-    fields.set(str("args"), AnyObject(Tuple{"nightly"}));
-    fields.set(str("created"), AnyObject(1700000000.25));
-    fields.set(str("msecs"), AnyObject(250.0));
-    logging::LogRecord record = logging::makeLogRecord(fields);
+    logging::LogRecord record = logging::makeLogRecord(
+        {{"msg", "job %s done"}, {"args", Tuple{"nightly"}}, {"created", 1700000000.25}, {"msecs", 250.0}});
 
-    logging::Formatter full(str("%(asctime)s %(message)s"));
+    logging::Formatter full("%(asctime)s %(message)s");
     print(full.format(record));
-    logging::Formatter brief(str("%(asctime)s %(message)s"), str("%H:%M"));
+    logging::Formatter brief("%(asctime)s %(message)s", "%H:%M");
     print(brief.format(record));
     // [end]
 }
@@ -108,7 +103,7 @@ void rotating() {
     auto& audit = logging::getLogger("audit");
     audit.set_propagate(false);
     audit.addHandler(std::make_shared<logging::handlers::RotatingFileHandler>(
-        str("audit.log"), str("a"), /*maxBytes=*/60, /*backupCount=*/2));
+        "audit.log", "a", /*maxBytes=*/60, /*backupCount=*/2));
     for (int i = 1; i <= 6; ++i) audit.warning("entry number %d of the audit trail", i);
     logging::shutdown();
     show_file("audit.log");

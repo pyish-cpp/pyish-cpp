@@ -235,16 +235,33 @@ inline Dict Dict::copy() const {
     return *this;
 }
 
-inline DictKeysView Dict::keys() const {
+inline DictKeysView Dict::keys() const& {
     return DictKeysView(*this);
 }
 
-inline DictValuesView Dict::values() const {
+inline DictValuesView Dict::values() const& {
     return DictValuesView(*this);
 }
 
-inline DictItemsView Dict::items() const {
+inline DictItemsView Dict::items() const& {
     return DictItemsView(*this);
+}
+
+inline DictKeysView Dict::keys() && {
+    return DictKeysView(std::move(*this));
+}
+
+inline DictValuesView Dict::values() && {
+    return DictValuesView(std::move(*this));
+}
+
+inline DictItemsView Dict::items() && {
+    return DictItemsView(std::move(*this));
+}
+
+template<typename Ref, Ref (*Get)(const std::pair<ObjectKey, AnyObject>&)>
+inline void Dict::entries_policy<Ref, Get>::changed_size() {
+    throw RuntimeError("dictionary changed size during iteration");
 }
 
 inline void Dict::rebuild_index() const noexcept {
@@ -322,12 +339,7 @@ inline str Dict::__str__() const {
 }
 
 inline std::string DictKeysView::to_string() const {
-    std::vector<AnyObject> values;
-    values.reserve(size());
-    for (size_type i = 0; i < size(); ++i) {
-        values.push_back(at(i));
-    }
-    return "dict_keys(" + detail::join_repr_list(values) + ")";
+    return "dict_keys(" + detail::join_repr_list(std::vector<AnyObject>(begin(), end())) + ")";
 }
 
 inline str DictKeysView::__repr__() const {
@@ -338,13 +350,9 @@ inline str DictKeysView::__str__() const {
     return str(to_string());
 }
 
-inline bool DictKeysView::__bool__() const {
-    return !empty();
-}
-
 inline bool DictValuesView::contains(const AnyObject& value) const {
-    for (size_type i = 0; i < size(); ++i) {
-        if (at(i) == value) {
+    for (const AnyObject& v : *this) {
+        if (v == value) {
             return true;
         }
     }
@@ -352,12 +360,7 @@ inline bool DictValuesView::contains(const AnyObject& value) const {
 }
 
 inline std::string DictValuesView::to_string() const {
-    std::vector<AnyObject> values;
-    values.reserve(size());
-    for (size_type i = 0; i < size(); ++i) {
-        values.push_back(at(i));
-    }
-    return "dict_values(" + detail::join_repr_list(values) + ")";
+    return "dict_values(" + detail::join_repr_list(std::vector<AnyObject>(begin(), end())) + ")";
 }
 
 inline str DictValuesView::__repr__() const {
@@ -368,17 +371,18 @@ inline str DictValuesView::__str__() const {
     return str(to_string());
 }
 
-inline bool DictValuesView::__bool__() const {
-    return !empty();
-}
-
+// As Python's: a (key, value) tuple is in the items if the key is and its value is equal.
 inline bool DictItemsView::contains(const AnyObject& value) const {
-    for (size_type i = 0; i < size(); ++i) {
-        if (at(i) == value) {
-            return true;
-        }
+    if (!value.is<Tuple>()) {
+        return false;
     }
-    return false;
+    const Tuple& item = value.as<Tuple>();
+    if (item.size() != 2) {
+        return false;
+    }
+    const Dict& d = dict();
+    const size_type pos = d.find_position(ObjectKey(item.at(0)));  // unhashable: TypeError
+    return pos != Dict::not_found_ && d.entries_[pos].second == item.at(1);
 }
 
 inline std::string DictItemsView::to_string() const {
@@ -396,10 +400,6 @@ inline str DictItemsView::__repr__() const {
 
 inline str DictItemsView::__str__() const {
     return str(to_string());
-}
-
-inline bool DictItemsView::__bool__() const {
-    return !empty();
 }
 
 } // namespace pyish

@@ -66,5 +66,5 @@ TEST(FloatTest, AbsHashAndUnary) {
     EXPECT_DOUBLE_EQ(a.__abs__().value(), 3.5);
     EXPECT_DOUBLE_EQ(a.__neg__().value(), 3.5);
     EXPECT_DOUBLE_EQ(a.__pos__().value(), -3.5);
-    EXPECT_EQ(Float(1.25).__hash__(), std::hash<double>{}(1.25));
+    EXPECT_EQ(static_cast<long long>(Float(1.25).__hash__()), 576460752303423489LL);  // Python's hash(1.25)
 }

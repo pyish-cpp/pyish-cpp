@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pyish/detail/iteration.h"
+
 #include "pyish/builtins/int.h"
 #include "pyish/builtins/slice.h"
 #include "pyish/object.h"
@@ -16,6 +18,13 @@ namespace pyish {
 class AnyIterator;
 
 class Bytes : public object<Bytes> {
+    struct bytes_policy {
+        using container = const Bytes;
+        static constexpr bool check_size = false;
+        static std::size_t size(const Bytes& b) noexcept { return b.bytes_.size(); }
+        static Int get(const Bytes& b, std::size_t i) { return Int(static_cast<int>(b.bytes_[i])); }
+    };
+
 public:
     using size_type = std::size_t;
 
@@ -49,12 +58,26 @@ public:
     bool __lt__(const Bytes& other) const;
     AnyIterator __iter__() const;
 
+    // for (const Int& byte : data): each byte as an int, as in Python.
+    using const_iterator = detail::indexed_iterator<bytes_policy>;
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept { return const_iterator::begin(*this); }
+    const_iterator end() const noexcept { return const_iterator::end(*this); }
+
+
 private:
     Int value_at_(size_type index) const;
     std::vector<std::uint8_t> bytes_;
 };
 
 class ByteArray : public object<ByteArray> {
+    struct bytes_policy {
+        using container = const ByteArray;
+        static constexpr bool check_size = false;
+        static std::size_t size(const ByteArray& b) noexcept { return b.bytes_.size(); }
+        static Int get(const ByteArray& b, std::size_t i) { return Int(static_cast<int>(b.bytes_[i])); }
+    };
+
 public:
     using size_type = std::size_t;
 
@@ -98,6 +121,13 @@ public:
     bool __eq__(const ByteArray& other) const;
     bool __lt__(const ByteArray& other) const;
     AnyIterator __iter__() const;
+
+    // for (const Int& byte : data): each byte as an int, as in Python.
+    using const_iterator = detail::indexed_iterator<bytes_policy>;
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept { return const_iterator::begin(*this); }
+    const_iterator end() const noexcept { return const_iterator::end(*this); }
+
 
 private:
     static std::uint8_t checked_byte_(const Int& value);

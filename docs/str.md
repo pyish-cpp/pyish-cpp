@@ -15,22 +15,25 @@ as Python does. `char_at(i)` is a character's code point (Python's `ord(s[i])`);
 str s("Grüße, 世界! ");
 print(s.length(), s.utf8_ref().size());           // characters, UTF-8 bytes
 print(s.slice(2, 3), s.char_at(2), s.slice(0, 5), s.slice(-4, -1));  // s[2], ord(s[2]), s[:5], s[-4:-1]
-print(s.strip().upper(), s.find(str("世")), s.count(str("e")));
-print(s.split(str(", ")), str("-").join(std::vector<str>{str("a"), str("b")}));
-print(s.startswith(str("Gr")), str("ab").__repr__());
+print(s.strip().upper(), s.find("世"), s.count("e"), s.startswith("Gr"));
+print(s.split(", "), str("-").join({"a", "b"}), str("ab").__repr__());
 ```
 
 <!-- output: examples/str_examples.cpp#basics -->
 ```text
 11 17
 ü 252 Grüße 世界!
-GRÜSSE, 世界! 7 1
-["Grüße", "世界! "] ab
-True "ab"
+GRÜSSE, 世界! 7 1 True
+["Grüße", "世界! "] a-b "ab"
 ```
 
 pyish's `repr` always quotes with double quotes, where Python prefers single ones: the one
 deliberate difference.
+
+String literals, `std::string`s and C++ numbers convert to `str` and `AnyObject` by themselves,
+so `s.split(",")`, `f.write("x")`, `d.set("key", 1)` and `List{1, "a"}` need no wrapping. A
+literal needs `str(...)` only to call a method on it or use `%` on it: `str("-").join(parts)`,
+`str("%d rows") % n`.
 
 ## Unicode
 
@@ -63,11 +66,8 @@ arguments. `format` takes `{}` fields.
 print(str("%s: %d rows in %.2f s (%x)") % Tuple{"load", 12345, 0.123456, 255});
 print(str("%-6s|%6s|%06.1f|%+d") % Tuple{"ab", "cd", 3.14159, 5});
 
-Dict fields;
-fields.set(str("name"), AnyObject(str("pyish")));
-fields.set(str("n"), AnyObject(3));
-print(str("%(name)s has %(n)d modules") % fields);
-print(str("{} and {}").format(str("format"), str("works too")));
+print(str("%(name)s has %(n)d modules") % Dict{{"name", "pyish"}, {"n", 3}});
+print(str("{} and {}").format("format", "works too"));
 ```
 
 <!-- output: examples/str_examples.cpp#formatting -->
@@ -121,3 +121,13 @@ mappings) only need to know the text is well-formed, which is checked once and c
 All the common operations are faster than CPython 3.14's (`tests/benchmarks/str.b.cpp` and
 `python_str.py`); for example, on an 80-byte sentence, `split()` takes 133 ns against 217 ns, and
 `upper()` on non-ASCII text 76 ns against 231 ns.
+
+## Threads
+
+A `str` follows the rule for `std::string`: any number of threads may read the same `str` at once,
+through its `const` methods, but a thread that changes one (assigns to it, or moves from it) must
+not share it with another thread without a lock. Reading includes the lazy index: the first
+`len()`, indexing or `find` on non-ASCII text builds it inside a `const` method. When two threads
+both find it missing, both build it and publish it with a compare-and-swap; one table wins and
+the other thread frees its own. `tests/str/str.t.cpp` checks this with eight threads under
+`-fsanitize=thread`.

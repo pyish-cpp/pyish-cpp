@@ -5,6 +5,7 @@
 #include "pyish/object.h"
 #include "pyish/str.h"
 #include <cstddef>
+#include <iterator>
 
 namespace pyish {
 
@@ -37,6 +38,48 @@ public:
     bool __eq__(const Range& other) const;
     bool __lt__(const Range& other) const;
     AnyIterator __iter__() const;
+
+    // for (const Int& i : range(10)). Iterators compare by index: the value one step past
+    // the last can wrap around to the first. Steps are taken in unsigned arithmetic, which
+    // wraps rather than overflows on that last step.
+    class const_iterator {
+    public:
+        using value_type = Int;
+        using reference = Int;
+        using difference_type = std::ptrdiff_t;
+        using pointer = void;
+        using iterator_category = std::input_iterator_tag;
+        using iterator_concept = std::forward_iterator_tag;
+
+        const_iterator() = default;
+        const_iterator(unsigned long long value, unsigned long long step, size_type index) noexcept
+            : value_(value), step_(step), index_(index) {}
+
+        Int operator*() const { return Int(static_cast<long long>(value_)); }
+        const_iterator& operator++() noexcept {
+            value_ += step_;
+            ++index_;
+            return *this;
+        }
+        const_iterator operator++(int) noexcept {
+            const_iterator old = *this;
+            ++*this;
+            return old;
+        }
+        friend bool operator==(const const_iterator& a, const const_iterator& b) noexcept {
+            return a.index_ == b.index_;
+        }
+
+    private:
+        unsigned long long value_ = 0;
+        unsigned long long step_ = 1;
+        size_type index_ = 0;
+    };
+    using iterator = const_iterator;
+    const_iterator begin() const noexcept {
+        return {static_cast<unsigned long long>(start_), static_cast<unsigned long long>(step_), 0};
+    }
+    const_iterator end() const noexcept { return {0, 0, length_}; }
 
 private:
     void compute_length_();

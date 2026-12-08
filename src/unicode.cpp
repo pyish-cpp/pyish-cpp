@@ -3,7 +3,7 @@
 // do_swapcase). Input is well-formed UTF-8; str converts ill-formed text first.
 #include "pyish/detail/unicode.h"
 
-namespace pyish::unicode {
+namespace pyish::detail::unicode {
 
 namespace {
 
@@ -241,4 +241,4 @@ std::string to_swapcase(std::string_view s) {
     return out.finish();
 }
 
-} // namespace pyish::unicode
+} // namespace pyish::detail::unicode

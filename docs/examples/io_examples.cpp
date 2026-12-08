@@ -10,8 +10,8 @@ void text_files() {
     // [example: text-files]
     {
         auto f = open("notes.txt", "w");
-        f.write(str("first line\n"));
-        f.writelines(std::vector<str>{str("second\n"), str("third\n")});
+        f.write("first line\n");
+        f.writelines(List{"second\n", "third\n"});
     }                                               // closed (and flushed) here
 
     for (const str& line : open("notes.txt")) {     // for line in open(...)
@@ -51,7 +51,7 @@ void encodings() {
     // [example: encodings]
     {
         auto f = open("latin.txt", "w", -1, "latin-1");
-        f.write(str("café\n"));
+        f.write("café\n");
     }
     print(open<Bytes>("latin.txt").read());
     print(open("latin.txt", "r", -1, "latin-1").read(), kw::end = "");
@@ -77,7 +77,7 @@ void newlines() {
 
     {
         auto f = open("crlf.txt", "w", -1, "utf-8", "strict", std::string_view("\r\n"));
-        f.write(str("a\nb\n"));
+        f.write("a\nb\n");
     }
     print(open<Bytes>("crlf.txt").read());
     // [end]
@@ -92,9 +92,9 @@ void seeking() {
     f.seek(mark);
     print(f.readline(), kw::end = "");
     f.seek(0, 2);                                   // to the end
-    f.write(str("fourth\n"));
+    f.write("fourth\n");
     f.seek(0);
-    print(f.read().count(str("\n")), "lines");
+    print(f.read().count("\n"), "lines");
     // [end]
 }
 
@@ -112,7 +112,7 @@ void errors() {
     }
     auto f = open("notes.txt");
     try {
-        f.write(str("x"));
+        f.write("x");
     } catch (const io::UnsupportedOperation& e) {
         print(str(e.what()));
     }

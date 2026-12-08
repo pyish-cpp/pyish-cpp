@@ -162,6 +162,10 @@ public:
 
     str format(LogRecord& record) const;
     void setFormatter(std::shared_ptr<Formatter> formatter);
+    // handler.setFormatter(Formatter("%(message)s")), as in Python (a Formatter of a derived
+    // class keeps its type).
+    template<typename F, typename = std::enable_if_t<std::is_base_of_v<Formatter, F>>>
+    void setFormatter(F formatter) { setFormatter(std::make_shared<F>(std::move(formatter))); }
     std::shared_ptr<Formatter> formatter() const;
     void setLevel(int level);
     void setLevel(const str& level);

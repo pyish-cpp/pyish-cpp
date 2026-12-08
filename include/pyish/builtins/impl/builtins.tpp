@@ -1,7 +1,10 @@
 #pragma once
 
 #include "pyish/builtins/builtins.h"
+#include "pyish/detail/iteration.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <sstream>
 
 namespace pyish {
@@ -79,25 +82,140 @@ inline std::string ascii_escape_byte(unsigned char c) {
     return out;
 }
 
+// Python's int view of an int or bool.
+inline Int int_of(const AnyObject& v) {
+    return v.is<Int>() ? v.as<Int>() : Int(v.as<Bool>().value() ? 1 : 0);
+}
+
+// Python's lhs + rhs for the built-in types: ints (exact), floats, str, list and tuple.
 inline AnyObject add_objects(const AnyObject& lhs, const AnyObject& rhs) {
-    if ((lhs.is<Int>() || lhs.is<Bool>()) && (rhs.is<Int>() || rhs.is<Bool>())) {
-        const long long left = lhs.is<Int>() ? lhs.as<Int>().to_int64() : (lhs.as<Bool>().value() ? 1LL : 0LL);
-        const long long right = rhs.is<Int>() ? rhs.as<Int>().to_int64() : (rhs.as<Bool>().value() ? 1LL : 0LL);
-        return AnyObject(Int(left + right));
+    const bool lhs_int = lhs.is<Int>() || lhs.is<Bool>();
+    const bool rhs_int = rhs.is<Int>() || rhs.is<Bool>();
+    if (lhs_int && rhs_int) {
+        return AnyObject(int_of(lhs) + int_of(rhs));
     }
-    if ((lhs.is<Float>() || lhs.is<Int>() || lhs.is<Bool>()) &&
-        (rhs.is<Float>() || rhs.is<Int>() || rhs.is<Bool>())) {
-        const double left = lhs.is<Float>() ? lhs.as<Float>().value() :
-            (lhs.is<Int>() ? static_cast<double>(lhs.as<Int>().to_int64()) : (lhs.as<Bool>().value() ? 1.0 : 0.0));
-        const double right = rhs.is<Float>() ? rhs.as<Float>().value() :
-            (rhs.is<Int>() ? static_cast<double>(rhs.as<Int>().to_int64()) : (rhs.as<Bool>().value() ? 1.0 : 0.0));
+    if ((lhs_int || lhs.is<Float>()) && (rhs_int || rhs.is<Float>())) {
+        const double left = lhs.is<Float>() ? lhs.as<Float>().value() : int_of(lhs).to_double();
+        const double right = rhs.is<Float>() ? rhs.as<Float>().value() : int_of(rhs).to_double();
         return AnyObject(Float(left + right));
     }
-    if (lhs.is<str>() && rhs.is<str>()) {
-        return AnyObject(lhs.as<str>() + rhs.as<str>());
+    if (lhs.is<str>()) {
+        if (rhs.is<str>()) {
+            return AnyObject(lhs.as<str>() + rhs.as<str>());
+        }
+        throw TypeError("can only concatenate str (not \"" + python_type_name(rhs) + "\") to str");
     }
-    throw TypeError("unsupported operand type(s) for +");
+    if (lhs.is<List>()) {
+        if (rhs.is<List>()) {
+            return AnyObject(lhs.as<List>() + rhs.as<List>());
+        }
+        throw TypeError("can only concatenate list (not \"" + python_type_name(rhs) + "\") to list");
+    }
+    if (lhs.is<Tuple>()) {
+        if (rhs.is<Tuple>()) {
+            return AnyObject(lhs.as<Tuple>() + rhs.as<Tuple>());
+        }
+        throw TypeError("can only concatenate tuple (not \"" + python_type_name(rhs) + "\") to tuple");
+    }
+    throw TypeError("unsupported operand type(s) for +: '" + python_type_name(lhs) + "' and '" +
+        python_type_name(rhs) + "'");
 }
+
+// Python's sum(), as CPython's builtin_sum_impl does it: ints add in an int64 until one
+// overflows; then floats add with Neumaier's compensation (and ints that fit int64 add as
+// doubles, uncompensated, as CPython does); anything else adds with +.
+class py_sum {
+public:
+    explicit py_sum(AnyObject start) {
+        if (start.is<str>()) {
+            throw TypeError("sum() can't sum strings [use ''.join(seq) instead]");
+        }
+        if (start.is<Bytes>()) {
+            throw TypeError("sum() can't sum bytes [use b''.join(seq) instead]");
+        }
+        if (start.is<ByteArray>()) {
+            throw TypeError("sum() can't sum bytearray [use b''.join(seq) instead]");
+        }
+        if (start.is<Int>() && start.as<Int>().fits_int64(i_)) {
+            mode_ = mode::integer;
+        } else if (start.is<Float>()) {
+            mode_ = mode::floating;
+            f_ = start.as<Float>().value();
+        } else {
+            total_ = std::move(start);
+        }
+    }
+
+    void add(const AnyObject& item) {
+        if (mode_ == mode::integer) {
+            std::int64_t b;
+            std::int64_t sum;
+            if (((item.is<Int>() && item.as<Int>().fits_int64(b)) ||
+                 (item.is<Bool>() && ((b = item.as<Bool>().value() ? 1 : 0), true))) &&
+                !__builtin_add_overflow(i_, b, &sum)) {
+                i_ = sum;
+                return;
+            }
+            total_ = add_objects(AnyObject(Int(i_)), item);
+            if (total_.is<Float>()) {
+                mode_ = mode::floating;
+                f_ = total_.as<Float>().value();
+            } else {
+                mode_ = mode::generic;
+            }
+            return;
+        }
+        if (mode_ == mode::floating) {
+            if (item.is<Float>()) {
+                const double x = item.as<Float>().value();
+                const double t = f_ + x;
+                if (std::fabs(f_) >= std::fabs(x)) {
+                    c_ += (f_ - t) + x;
+                } else {
+                    c_ += (x - t) + f_;
+                }
+                f_ = t;
+                return;
+            }
+            std::int64_t value;
+            if (item.is<Int>() && item.as<Int>().fits_int64(value)) {
+                f_ += static_cast<double>(value);
+                return;
+            }
+            if (item.is<Bool>()) {
+                f_ += item.as<Bool>().value() ? 1.0 : 0.0;
+                return;
+            }
+            total_ = add_objects(AnyObject(Float(compensated_())), item);
+            mode_ = mode::generic;
+            return;
+        }
+        total_ = add_objects(total_, item);
+    }
+
+    AnyObject result() && {
+        switch (mode_) {
+        case mode::integer: return AnyObject(Int(i_));
+        case mode::floating: return AnyObject(Float(compensated_()));
+        default: return std::move(total_);
+        }
+    }
+
+private:
+    enum class mode { integer, floating, generic };
+
+    // Adding the compensation can't turn an infinite or overflowed sum into a NaN, nor lose
+    // the sign of a negative zero.
+    double compensated_() const noexcept {
+        return (c_ != 0.0 && std::isfinite(c_)) ? f_ + c_ : f_;
+    }
+
+    mode mode_ = mode::generic;
+    std::int64_t i_ = 0;
+    double f_ = 0.0;
+    double c_ = 0.0;
+    AnyObject total_;
+};
 
 inline Int object_to_byte(const AnyObject& value) {
     if (value.is<Int>()) {
@@ -120,6 +238,41 @@ inline std::vector<AnyObject> collect_iterable(const AnyIterator& iterator_sourc
         }
     }
     return values;
+}
+
+// An item of a range-for loop as a Python object: dict items, which the loop sees as
+// pairs of references, become (key, value) tuples.
+template<typename T>
+inline decltype(auto) loop_item_object(T&& item) {
+    using U = remove_cvref_t<T>;
+    if constexpr (std::is_same_v<U, AnyObject>) {
+        return static_cast<const AnyObject&>(item);
+    } else if constexpr (std::is_same_v<U, std::pair<const AnyObject&, const AnyObject&>>) {
+        std::vector<AnyObject> pair;
+        pair.reserve(2);
+        pair.emplace_back(item.first);
+        pair.emplace_back(item.second);
+        return AnyObject(Tuple(std::move(pair)));
+    } else {
+        return AnyObject(std::forward<T>(item));
+    }
+}
+
+// The items of anything range-for walks, or of any other iterable.
+template<typename T>
+inline std::vector<AnyObject> collect_items(const T& iterable) {
+    if constexpr (has_begin_end_v<T>) {
+        std::vector<AnyObject> values;
+        if constexpr (has_size_method<remove_cvref_t<T>>::value) {
+            values.reserve(iterable.size());
+        }
+        for (auto&& item : iterable) {
+            values.push_back(loop_item_object(std::forward<decltype(item)>(item)));
+        }
+        return values;
+    } else {
+        return collect_iterable(iter(iterable));
+    }
 }
 
 struct EnumerateIterator : iterator<EnumerateIterator> {
@@ -334,7 +487,14 @@ inline Bool all(const std::vector<T>& values) {
 template<typename T>
 inline Bool all(const T& iterable) {
     using U = detail::remove_cvref_t<T>;
-    if constexpr (detail::has_iter_method<U>::value) {
+    if constexpr (detail::has_begin_end_v<U>) {
+        for (auto&& item : iterable) {
+            if (!bool_(detail::loop_item_object(item)).__bool__()) {
+                return Bool(false);
+            }
+        }
+        return Bool(true);
+    } else if constexpr (detail::has_iter_method<U>::value) {
         auto it = iter(iterable);
         while (true) {
             try {
@@ -361,7 +521,14 @@ inline Bool any(const std::vector<T>& values) {
 template<typename T>
 inline Bool any(const T& iterable) {
     using U = detail::remove_cvref_t<T>;
-    if constexpr (detail::has_iter_method<U>::value) {
+    if constexpr (detail::has_begin_end_v<U>) {
+        for (auto&& item : iterable) {
+            if (bool_(detail::loop_item_object(item)).__bool__()) {
+                return Bool(true);
+            }
+        }
+        return Bool(false);
+    } else if constexpr (detail::has_iter_method<U>::value) {
         auto it = iter(iterable);
         while (true) {
             try {
@@ -394,7 +561,21 @@ inline T min(const std::vector<T>& values) {
 template<typename T>
 inline AnyObject min(const T& iterable) {
     using U = detail::remove_cvref_t<T>;
-    if constexpr (detail::has_iter_method<U>::value) {
+    if constexpr (detail::has_begin_end_v<U>) {
+        auto it = iterable.begin();
+        const auto last = iterable.end();
+        if (it == last) {
+            throw ValueError("min() arg is an empty sequence");
+        }
+        AnyObject best = detail::loop_item_object(*it);
+        for (++it; it != last; ++it) {
+            decltype(auto) candidate = detail::loop_item_object(*it);
+            if (candidate < best) {
+                best = candidate;
+            }
+        }
+        return best;
+    } else if constexpr (detail::has_iter_method<U>::value) {
         auto it = iter(iterable);
         AnyObject best;
         try {
@@ -434,7 +615,21 @@ inline T max(const std::vector<T>& values) {
 template<typename T>
 inline AnyObject max(const T& iterable) {
     using U = detail::remove_cvref_t<T>;
-    if constexpr (detail::has_iter_method<U>::value) {
+    if constexpr (detail::has_begin_end_v<U>) {
+        auto it = iterable.begin();
+        const auto last = iterable.end();
+        if (it == last) {
+            throw ValueError("max() arg is an empty sequence");
+        }
+        AnyObject best = detail::loop_item_object(*it);
+        for (++it; it != last; ++it) {
+            decltype(auto) candidate = detail::loop_item_object(*it);
+            if (best < candidate) {
+                best = candidate;
+            }
+        }
+        return best;
+    } else if constexpr (detail::has_iter_method<U>::value) {
         auto it = iter(iterable);
         AnyObject best;
         try {
@@ -469,19 +664,26 @@ inline T sum(const std::vector<T>& values, T start) {
 template<typename T>
 inline AnyObject sum(const T& iterable, AnyObject start) {
     using U = detail::remove_cvref_t<T>;
-    if constexpr (detail::has_iter_method<U>::value) {
+    detail::py_sum total(std::move(start));
+    if constexpr (detail::has_begin_end_v<U>) {
+        for (auto&& item : iterable) {
+            total.add(detail::loop_item_object(item));
+        }
+    } else if constexpr (detail::has_iter_method<U>::value) {
         auto it = iter(iterable);
-        AnyObject total = std::move(start);
         while (true) {
+            AnyObject item;
             try {
-                total = detail::add_objects(total, it.__next__());
+                item = it.__next__();
             } catch (const StopIteration&) {
-                return total;
+                break;
             }
+            total.add(item);
         }
     } else {
         static_assert(detail::always_false_v<U>, "pyish::sum requires an iterable");
     }
+    return std::move(total).result();
 }
 
 inline str hex(const Int& value) {
@@ -613,12 +815,19 @@ inline AnyObject next(T& value) {
 template<typename T>
 inline ByteArray bytearray(const T& iterable) {
     ByteArray result;
-    auto iterator = iter(iterable);
-    while (true) {
-        try {
-            result.append(detail::object_to_byte(iterator.__next__()));
-        } catch (const StopIteration&) {
-            return result;
+    if constexpr (detail::has_begin_end_v<T>) {
+        for (auto&& item : iterable) {
+            result.append(detail::object_to_byte(detail::loop_item_object(item)));
+        }
+        return result;
+    } else {
+        auto iterator = iter(iterable);
+        while (true) {
+            try {
+                result.append(detail::object_to_byte(iterator.__next__()));
+            } catch (const StopIteration&) {
+                return result;
+            }
         }
     }
 }
@@ -635,12 +844,12 @@ inline AnyIterator enumerate(const T& iterable, Int start) {
 
 template<typename T>
 inline List list(const T& iterable) {
-    return List(detail::collect_iterable(iter(iterable)));
+    return List(detail::collect_items(iterable));
 }
 
 template<typename T>
 inline AnyIterator reversed(const T& value) {
-    auto collected = detail::collect_iterable(iter(value));
+    auto collected = detail::collect_items(value);
     std::reverse(collected.begin(), collected.end());
     return AnyIterator(detail::VectorIterator{std::move(collected), 0, "reversed"});
 }
@@ -654,7 +863,7 @@ inline List sorted(const T& iterable) {
 
 template<typename T>
 inline Tuple tuple_(const T& iterable) {
-    return Tuple(detail::collect_iterable(iter(iterable)));
+    return Tuple(detail::collect_items(iterable));
 }
 
 template<typename... Iterables>
