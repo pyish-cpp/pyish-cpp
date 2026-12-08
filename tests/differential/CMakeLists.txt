@@ -15,6 +15,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_str.py
                 $<TARGET_FILE:differential_str_harness>)
 
+    add_executable(differential_format_harness format_harness.cpp)
+    target_link_libraries(differential_format_harness PRIVATE json)
+    add_test(NAME differential_format
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_format.py
+                $<TARGET_FILE:differential_format_harness>)
+
     add_executable(differential_float_harness float_harness.cpp)
     target_link_libraries(differential_float_harness PRIVATE pyish)
     add_test(NAME differential_float

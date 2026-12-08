@@ -402,3 +402,15 @@ TEST(StrTest, StripOnTemporariesWorksInPlace) {
     EXPECT_EQ(ill.strip().utf8(), "�");
     EXPECT_EQ(str(std::string(" \xFF ", 3)).strip().utf8(), "�");
 }
+
+TEST(StrTest, PercentFormatting) {
+    EXPECT_EQ((str("%d rows") % 5).utf8(), "5 rows");
+    EXPECT_EQ((str("%s=%r, %.2f") % Tuple{"key", Int(7), 3.14159}).utf8(), "key=7, 3.14");
+    Dict values;
+    values.set(str("name"), AnyObject(str("pyish")));
+    EXPECT_EQ((str("hello %(name)s") % values).utf8(), "hello pyish");
+    EXPECT_EQ((str("%5.1f%%") % 2.25).utf8(), "  2.2%");
+    EXPECT_EQ(str("%x").__mod__(Int(255)).utf8(), "ff");
+    EXPECT_THROW((void)(str("%s %s") % 1), TypeError);
+    EXPECT_THROW((void)(str("%(missing)s") % values), KeyError);
+}

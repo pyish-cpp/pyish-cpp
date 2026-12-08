@@ -1,6 +1,7 @@
 #include "pyish/builtins/int.h"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <sstream>
 #include <stdexcept>
 #include <cmath>
@@ -425,13 +426,17 @@ inline bool Int::is_zero() const {
 
 // ——— to_string() ———
 inline std::string Int::to_string() const {
+    if (is_small_) {
+        char buffer[24];
+        const auto written = std::to_chars(buffer, buffer + sizeof buffer, small_value_);
+        return std::string(buffer, written.ptr);
+    }
     if (is_zero()) return "0";
 
+    // Nine decimal digits at a time, least significant first, then reversed.
     std::vector<Digit> temp = as_digits_(); // copy
     const Digit DIV = 1000000000; // 1e9
-    std::string result;
-
-    // Safe loop: while not zero
+    std::string reversed;
     while (!temp.empty()) {
         if (temp.size() == 1 && temp[0] == 0) break;
 
@@ -445,17 +450,15 @@ inline std::string Int::to_string() const {
         // Trim leading zeros in temp (from high end)
         while (!temp.empty() && temp.back() == 0) temp.pop_back();
 
-        std::ostringstream oss;
-        oss.width(9);
-        oss.fill('0');
-        oss << remainder;
-        result = oss.str() + result;
+        for (int k = 0; k < 9; ++k) {
+            reversed += static_cast<char>('0' + remainder % 10);
+            remainder /= 10;
+        }
     }
 
-    // Strip leading zeros in result (e.g., "000000000123" → "123")
-    size_t pos = result.find_first_not_of('0');
-    if (pos == std::string::npos) return "0";
-    return (get_sign() < 0 ? "-" : "") + result.substr(pos);
+    while (reversed.size() > 1 && reversed.back() == '0') reversed.pop_back();
+    if (get_sign() < 0) reversed += '-';
+    return std::string(reversed.rbegin(), reversed.rend());
 }
 
 

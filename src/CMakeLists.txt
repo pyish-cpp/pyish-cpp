@@ -4,6 +4,7 @@ add_library(pyish SHARED
     unicode.cpp
     unicode_tables.cpp
     io.cpp
+    str_format.cpp
 )
 target_include_directories(pyish PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_compile_features(pyish PUBLIC cxx_std_20)

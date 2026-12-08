@@ -394,6 +394,8 @@ inline str::operator std::string() const {
 }
 
 // ===== Basic Operations =====
+inline str str::__mod__(const AnyObject& args) const { return *this % args; }
+
 inline str str::operator+(const str& other) const {
     if (index_.known_ascii() && other.index_.known_ascii()) {
         return from_ascii(utf8_data_ + other.utf8_data_);

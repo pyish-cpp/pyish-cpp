@@ -58,6 +58,9 @@ void bench(const char* label, const std::string& text) {
     run("isupper", 200000, [&] { return static_cast<std::size_t>(s.isupper()); });
     run("isspace", 200000, [&] { return static_cast<std::size_t>(s.isspace()); });
     run("isidentifier", 200000, [&] { return static_cast<std::size_t>(s.isidentifier()); });
+    run("%-format", 100000, [&] {
+        return (str("%s: %d rows in %.2f s (%x)") % pyish::Tuple{s, 12345, 0.123456, 255}).utf8_ref().size();
+    });
     run("slice [5:40]", 100000, [&] { return s.slice(5, 40).utf8_ref().size(); });
     run("split + strip + upper", 50000, [&] {
         std::size_t n = 0;

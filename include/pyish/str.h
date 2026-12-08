@@ -17,6 +17,8 @@ namespace pyish {
 
 using code_point = uint32_t;
 class AnyIterator;
+class AnyObject;
+class Tuple;
 namespace detail { struct str_access; }
 
 class str : public object<str> {
@@ -52,6 +54,11 @@ public:
 
     // Basic operations
     str operator+(const str& other) const;
+    // Python's printf-style formatting: "%d rows" % n, "%s=%r" % Tuple{k, v},
+    // "%(name)s" % dict. Compiled into libpyish (src/str_format.cpp).
+    str operator%(const AnyObject& args) const;
+    str operator%(const Tuple& args) const;
+    str __mod__(const AnyObject& args) const;
     bool operator==(const str& other) const;
     bool operator!=(const str& other) const;
     bool operator<(const str& other) const;

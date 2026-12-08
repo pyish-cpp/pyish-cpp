@@ -27,6 +27,7 @@ def bench(label, text):
         ("isupper", 200000, lambda: s.isupper()),
         ("isspace", 200000, lambda: s.isspace()),
         ("isidentifier", 200000, lambda: s.isidentifier()),
+        ("%-format", 100000, lambda: "%s: %d rows in %.2f s (%x)" % (s, 12345, 0.123456, 255)),
         ("slice [5:40]", 100000, lambda: s[5:40]),
         ("split + strip + upper", 50000, lambda: sum(len(w.strip().upper()) for w in s.split())),
     ]

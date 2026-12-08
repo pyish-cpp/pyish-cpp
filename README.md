@@ -35,6 +35,8 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 
 `str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`). Methods that work on bytes (split, strip, replace, slicing) only need to know the text is well-formed, which is checked once and cached, so they never build the table.
 
+`str % args` is Python's printf-style formatting (`str("%s: %d rows") % Tuple{name, n}`, `%(key)s` with a `Dict`), with CPython's conversions, flags and error messages; a differential test compares about 24,000 formats and arguments with CPython.
+
 Character properties and case mappings (`isalpha`, `upper`, `casefold`, `title`, ...) come from Unicode 16.0 tables built with CPython's rules, so they match Python 3.14 on every code point. The tables are compiled into the `pyish` shared library rather than a header, so they cost nothing per compiled file. `scripts/gen_unicode_tables.py` regenerates `src/unicode_tables.cpp` for another Unicode version.
 
 Some Python features are intentionally incomplete or still represented as `Unsupported`. This is expected: the project is being built around the pieces that are most useful for real library work.
