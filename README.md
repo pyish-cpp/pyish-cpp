@@ -43,6 +43,7 @@ compile, run and compare with the documents):
 | `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
 | `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
+| `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyre` | [modules/re](modules/re/README.md) |
 | `time` | `<pyish/time.h>`, `pytime` | [modules/time](modules/time/README.md) |
 
 Their behavior is Python's, checked against CPython by differential tests, and they are faster
@@ -174,9 +175,15 @@ The differential tests in `tests/differential` run `Int` arithmetic, `str` metho
 ## Licence
 
 pyish is released under the [MIT licence](LICENSE): it may be used in open and closed software
-alike, as long as copies carry the copyright and permission notice. Two parts come from others:
+alike, as long as copies carry the copyright and permission notice. These parts come from others:
 
 - `modules/json/third_party/yyjson`: [yyjson](https://github.com/ibireme/yyjson), MIT, notice in
   `yyjson.h`. Software that ships the `json` module carries that notice too.
 - `src/unicode_tables.cpp` is generated from the Unicode Character Database, which is under the
   [Unicode License v3](https://www.unicode.org/license.txt).
+- The `re` module builds [PCRE2](https://github.com/PCRE2Project/pcre2) 10.49 into
+  `libpyish-re` (downloaded at configure time, not kept in this repository). PCRE2 is under the
+  BSD licence with an exemption for binary library-like packages (`LICENCE.md` in its source);
+  its JIT compiler, sljit, is under the 2-clause BSD licence. A binary distribution of the `re`
+  module reproduces PCRE2's copyright notices; under PCRE2's exemption, software that includes
+  such a package does not have to, unless it uses PCRE2 directly.
