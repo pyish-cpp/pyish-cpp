@@ -186,15 +186,17 @@ std::uint32_t code_point_at(std::string_view s, std::size_t i) {
 
 namespace {
 
-// format % args, where args is a tuple (items) or any other one value (whole).
-str percent_format(std::string_view format, const AnyObject* whole, const Tuple* items) {
+// format % args, where args is a tuple (items) or any other one value (whole); or, with
+// lookup, the mapping lookup reads (as for format % record.__dict__).
+str percent_format(std::string_view format, const AnyObject* whole, const Tuple* items,
+    detail::format_lookup lookup = nullptr, const void* context = nullptr) {
     static const AnyObject no_argument;
     const AnyObject& args = whole ? *whole : no_argument;
     const bool tuple = items != nullptr;
     // As CPython: any mapping-like argument (not a tuple or str) may serve %(key)s, and is
     // never "not all converted".
-    const bool mapping = !tuple && (args.is<Dict>() || args.is<List>() || args.is<Bytes>() || args.is<ByteArray>() ||
-        args.is<Range>());
+    const bool mapping = lookup || (!tuple && (args.is<Dict>() || args.is<List>() || args.is<Bytes>() ||
+        args.is<ByteArray>() || args.is<Range>()));
     // CPython's argument cursor: a tuple's items in turn, else the one argument (-2: unused).
     std::ptrdiff_t arg_index = tuple ? 0 : -2;
     const std::ptrdiff_t arg_count = tuple ? static_cast<std::ptrdiff_t>(items->size()) : -1;
@@ -249,15 +251,20 @@ str percent_format(std::string_view format, const AnyObject* whole, const Tuple*
                 ++i;
             }
             if (depth > 0) throw ValueError("incomplete format key");
-            const str key(format.substr(key_start, i - 1 - key_start));
-            if (!args.is<Dict>()) {
-                const std::string kind = args.is<Bytes>() ? "byte" : python_type_name(args);
-                throw TypeError(kind + " indices must be integers or slices, not str");
+            const std::string_view key_bytes = format.substr(key_start, i - 1 - key_start);
+            if (lookup) {
+                if (!lookup(context, key_bytes, keyed)) throw KeyError("'" + std::string(key_bytes) + "'");
+            } else {
+                const str key(key_bytes);
+                if (!args.is<Dict>()) {
+                    const std::string kind = args.is<Bytes>() ? "byte" : python_type_name(args);
+                    throw TypeError(kind + " indices must be integers or slices, not str");
+                }
+                const Dict& dict = args.as<Dict>();
+                if (!dict.contains(key)) throw KeyError("'" + key.utf8() + "'");
+                keyed = dict.at(key);
             }
-            const Dict& dict = args.as<Dict>();
-            if (!dict.contains(key)) throw KeyError("'" + key.utf8() + "'");
             // As CPython: the value is the argument for this conversion only.
-            keyed = dict.at(key);
             single = &keyed;
             arg_index = -2;
         }
@@ -445,5 +452,9 @@ str str::operator%(const AnyObject& args) const {
 }
 
 str str::operator%(const Tuple& args) const { return percent_format(utf8_data_, nullptr, &args); }
+
+str detail::percent_format(std::string_view format, format_lookup lookup, const void* context) {
+    return pyish::percent_format(format, nullptr, nullptr, lookup, context);
+}
 
 } // namespace pyish

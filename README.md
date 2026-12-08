@@ -32,6 +32,7 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - `io`: `open` for text and binary files, `print`, `input`, and `sys.stdin` / `stdout` / `stderr`
 - An `itertools` module under `modules/itertools`
 - A `json` module under `modules/json` (`loads` / `dumps`, built on [yyjson](https://github.com/ibireme/yyjson))
+- A `logging` module under `modules/logging` (`#include <pyish/logging.h>`): loggers, handlers, formatters, filters, `basicConfig` and `config::dictConfig`
 - A `time` module under `modules/time` (`#include <pyish/time.h>`): clocks, `struct_time`, `gmtime` / `localtime` / `mktime`, `strftime`, `asctime` / `ctime` and the local time zone, compared with CPython across time zones
 
 `str` stores UTF-8, so it passes to and from C++ strings and JSON without conversion. Indexing uses a code-point index built on first use: none for ASCII text, whose bytes are its code points, and otherwise a table at one, two or four bytes per code point, as in CPython's PEP 393 (`include/pyish/detail/str_index.h`). Methods that work on bytes (split, strip, replace, slicing) only need to know the text is well-formed, which is checked once and cached, so they never build the table.
@@ -106,6 +107,25 @@ Bytes header = image.read(8);
 `open` takes Python's modes, encodings (`utf-8`, `ascii`, `latin-1`), error handlers and newline modes, and raises Python's exceptions with Python's messages (`FileNotFoundError: [Errno 2] No such file or directory: 'x'`). Because C++ needs one return type per call, text and binary files are told apart by type: `open(...)` returns a text file, `open<Bytes>(...)` a binary one. Files close when they go out of scope. `print` writes `str()` of its arguments to `sys::stdout_()` by default (the `_` because `stdout` is a C macro).
 
 Reading checks the bytes once as they arrive, and each line is copied out already known to be ASCII or well-formed UTF-8, so `str` methods on it never check it again. Iterating lines, `read()`, `readlines()`, writing and `print` are all faster than CPython 3.14 on a 21 MB file, from 1.1x (`readlines()`) to 4x (`print`) (`tests/benchmarks/io.b.cpp`, `python_io.py`). `tests/differential/check_io.py` reads and writes random files, with ill-formed bytes and every kind of newline, through every codec, handler and newline mode with tiny buffers, and compares each result with CPython.
+
+## Logging
+
+```cpp
+#include <pyish/logging.h>
+
+namespace logging = pyish::logging;
+
+logging::basicConfig({.level = logging::INFO, .format = "%(asctime)s %(levelname)s %(name)s: %(message)s"});
+auto& log = logging::getLogger("app.db");
+log.info("loaded %d rows from %s", n, path);    // formatted only if emitted
+log.debug("cache %r", key);                     // disabled: one comparison, 1.6 ns
+
+try { ... } catch (...) { log.exception("query failed"); }
+```
+
+Python's logging: the logger hierarchy and propagation, levels, `Filter`s, `Formatter` with Python's record attributes (`%(levelname)-8s`, `%(asctime)s`, ...), `StreamHandler`, `FileHandler`, `NullHandler`, `handlers::RotatingFileHandler`, `basicConfig`, `disable`, `lastResort`, and `config::dictConfig` (so a configuration can come from JSON). Messages use Python's lazy `%` formatting; keyword arguments are `kw::exc_info`, `kw::extra` and `kw::stack_info`. Records know their call site through `std::source_location`. As C++ has no tracebacks, an exception is shown as its type and message.
+
+`modules/logging/tests/check_logging.py` runs scenarios (configuration, hierarchies, filters, formats, errors, `dictConfig`, rotation) with pyish and CPython and compares stdout, stderr and the files written. Calls are 2.6x (to a file) to 48x (disabled) faster than CPython 3.14 (`modules/logging/benchmarks`).
 
 ## Attributes
 

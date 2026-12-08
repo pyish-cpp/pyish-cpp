@@ -1,0 +1,2 @@
+add_executable(logging_benchmarks logging.b.cpp)
+target_link_libraries(logging_benchmarks PRIVATE pylogging)

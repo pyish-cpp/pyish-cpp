@@ -184,6 +184,14 @@ private:
     static str from_ascii(std::string bytes);
 };
 
+namespace detail {
+// format % mapping where lookup(context, key, value) fills value and returns true, or returns
+// false for a missing key (KeyError): Python's "%(name)s" % record.__dict__ without building
+// a dict. In libpyish (src/str_format.cpp).
+using format_lookup = bool (*)(const void* context, std::string_view key, AnyObject& value);
+str percent_format(std::string_view format, format_lookup lookup, const void* context);
+} // namespace detail
+
 } // namespace pyish
 
 #include "pyish/str.tpp"
