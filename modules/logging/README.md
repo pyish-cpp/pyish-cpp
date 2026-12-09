@@ -136,6 +136,52 @@ C++ has no tracebacks, so an exception is shown as its type and message, and `st
 logging call's file, line and function. Records know their call site from `std::source_location`:
 `%(filename)s`, `%(lineno)d`, `%(funcName)s` and `%(module)s` work as in Python.
 
+## Adapters
+
+`LoggerAdapter(logger, extra, merge_extra)` is Python's: every call through it puts `extra` on
+the record (with `merge_extra`, the call's `kw::extra` is merged over it, as in Python 3.13), so
+a program can keep a fixed set of named loggers and carry per-request context in adapters made
+as needed. Override `process(msg, kwargs)` to change the message or the keyword arguments; it
+changes them in place (Python's returns them). `isEnabledFor`, `setLevel`, `getEffectiveLevel`,
+`hasHandlers`, `name` and `manager` are the logger's. Making an adapter touches no registry and
+takes no lock, and a disabled call through one costs what it costs on the logger.
+
+<!-- example: examples/logging_examples.cpp#adapters-class -->
+```cpp
+// An adapter that also puts its context in the message.
+struct Tagged : logging::LoggerAdapter {
+    using logging::LoggerAdapter::LoggerAdapter;
+    void process(str& msg, logging::LogKwargs& kwargs) override {
+        logging::LoggerAdapter::process(msg, kwargs);  // sets the record's extra
+        msg = str("[") + extra->at("request").__str__() + str("] ") + msg;
+    }
+};
+```
+
+<!-- example: examples/logging_examples.cpp#adapters -->
+```cpp
+auto& log = logging::getLogger("engine");  // a fixed logger; the context is per adapter
+logging::LoggerAdapter request(log, Dict{{"request", "r-17"}, {"page", "-"}});
+request.info("started");
+
+// merge_extra (Python 3.13): a call's extra goes over the adapter's.
+logging::LoggerAdapter pages(log, Dict{{"request", "r-17"}, {"page", "-"}}, true);
+for (int page = 1; page <= 2; ++page) pages.debug("rendered", kw::extra = Dict{{"page", page}});
+
+Tagged tagged(log, Dict{{"request", "r-18"}, {"page", 3}});
+tagged.warning("slow page: %.1f s", 2.5);
+print(tagged.__repr__(), tagged.isEnabledFor(logging::DEBUG));
+```
+
+<!-- output: examples/logging_examples.cpp#adapters -->
+```text
+INFO r-17/- started
+DEBUG r-17/1 rendered
+DEBUG r-17/2 rendered
+WARNING r-18/3 [r-18] slow page: 2.5 s
+<LoggerAdapter engine (DEBUG)> True
+```
+
 ## Times
 
 `%(asctime)s` is `Formatter::formatTime`: the default `YYYY-MM-DD HH:MM:SS,mmm`, or `datefmt` (then
@@ -227,7 +273,9 @@ A configuration error is a `ValueError` worded as Python's ("Unable to configure
   `ValueError`). pyish's `repr` quotes strings with double quotes, so `%r` does too.
 - Exceptions are shown without a traceback; `stack_info` shows the call site only.
 - `dictConfig` knows the handler classes above, not `"()"` factories or other classes.
-- Not yet: `LoggerAdapter`, `QueueHandler` and `QueueListener`, `TimedRotatingFileHandler`, the
+- `LoggerAdapter::process` changes the message and keyword arguments in place, where Python's
+  returns them, and a subclass's `__repr__` names `LoggerAdapter` unless it overrides it.
+- Not yet: `QueueHandler` and `QueueListener`, `TimedRotatingFileHandler`, the
   other `logging.handlers` classes, `fileConfig`, and `captureWarnings`.
 - `logging::DEBUG` and `logging::ERROR` keep Python's names, so a build that defines `DEBUG` or
   `ERROR` as macros (`-DDEBUG`) cannot use them.
@@ -235,8 +283,11 @@ A configuration error is a `ValueError` worded as Python's ("Unable to configure
 ## Tests and speed
 
 `tests/check_logging.py` runs scenarios (configuration, hierarchies, levels, filters, formats,
-message errors, exceptions, `dictConfig` and its errors, file rotation) with pyish and with
+message errors, exceptions, `dictConfig` and its errors, file rotation, `LoggerAdapter` with and
+without `merge_extra` and with its own `process`) with pyish and with
 CPython, and compares stdout, stderr and the files written. Logging calls are faster than
 CPython 3.14's: a disabled call 1.6 ns against 77 ns, a record to a `NullHandler` 169 ns against
 1,959 ns, and a record to a file 1.7 µs against 4.5 µs (most of it the write each record makes,
-as in Python). `benchmarks/logging.b.cpp` and `benchmarks/python_logging.py` time them.
+as in Python). Through a `LoggerAdapter`: a disabled call 1.5 ns against 202 ns, making an
+adapter with a three-key `extra` 37 ns against 273 ns (the `Dict` copy; move it in to avoid it),
+and a record to a `NullHandler` 379 ns against 3,041 ns. `benchmarks/logging.b.cpp` and `benchmarks/python_logging.py` time them.

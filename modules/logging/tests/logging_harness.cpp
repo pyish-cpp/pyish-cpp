@@ -138,6 +138,67 @@ void log_step(const Dict& step) {
     }
 }
 
+// A LoggerAdapter whose process() prefixes the message with extra["ctx"], as check_logging.py's
+// Prefix class does.
+struct PrefixAdapter : lg::LoggerAdapter {
+    using lg::LoggerAdapter::LoggerAdapter;
+    void process(str& msg, lg::LogKwargs& kwargs) override {
+        lg::LoggerAdapter::process(msg, kwargs);
+        msg = str("[") + extra->at("ctx").__str__() + str("] ") + msg;
+    }
+};
+
+void adapter_step(const Dict& step) {
+    lg::Logger& logger = lg::getLogger(str(text(step, "logger")));
+    std::optional<Dict> extra;
+    if (const AnyObject* e = field(step, "extra")) extra = decode(*e).as<Dict>();
+    const bool merge = field(step, "merge") && field(step, "merge")->__bool__();
+    PrefixAdapter prefix(logger, extra, merge);
+    lg::LoggerAdapter plain(logger, extra, merge);
+    lg::LoggerAdapter& adapter = text(step, "kind") == "prefix" ? static_cast<lg::LoggerAdapter&>(prefix) : plain;
+
+    const std::string method = text(step, "method");
+    const str msg(text(step, "msg"));
+    std::vector<AnyObject> args;
+    if (const AnyObject* a = field(step, "args")) {
+        const List& list = a->as<List>();
+        for (std::size_t i = 0; i < list.size(); ++i) args.push_back(decode(list.at(i)));
+    }
+    Dict call_extra;
+    const bool has_call_extra = field(step, "callextra") != nullptr;
+    if (has_call_extra) call_extra = decode(*field(step, "callextra")).as<Dict>();
+    auto call = [&](auto&&... keywords) {
+        auto send = [&](auto&&... values) {
+            if (method == "debug") adapter.debug(msg, values..., keywords...);
+            else if (method == "info") adapter.info(msg, values..., keywords...);
+            else if (method == "warning") adapter.warning(msg, values..., keywords...);
+            else if (method == "error") adapter.error(msg, values..., keywords...);
+            else if (method == "critical") adapter.critical(msg, values..., keywords...);
+            else if (method == "exception") adapter.exception(msg, values..., keywords...);
+            else adapter.log(int_field(step, "level"), msg, values..., keywords...);
+        };
+        switch (args.size()) {
+        case 0: send(); break;
+        case 1: send(args[0]); break;
+        default: send(args[0], args[1]); break;
+        }
+    };
+    auto with_extra = [&](auto&&... keywords) {
+        if (has_call_extra) call(keywords..., kw::extra = call_extra);
+        else call(keywords...);
+    };
+    if (field(step, "exc")) {
+        try {
+            throw ValueError(text(step, "exc"));
+        } catch (...) {
+            if (method == "exception") with_extra();
+            else with_extra(kw::exc_info = true);
+        }
+    } else {
+        with_extra();
+    }
+}
+
 void run_step(const Dict& step) {
     const std::string op = text(step, "op");
     if (op == "basicConfig") {
@@ -195,6 +256,21 @@ void run_step(const Dict& step) {
     } else if (op == "formatter") {
         lg::Formatter formatter(str(text(step, "format")));
         print("ok");
+    } else if (op == "adapter") {
+        adapter_step(step);
+    } else if (op == "adapterShow") {
+        lg::LoggerAdapter adapter(lg::getLogger(str(text(step, "logger"))));
+        if (const AnyObject* level = field(step, "setLevel")) {
+            if (level->is<str>()) adapter.setLevel(level->as<str>());
+            else adapter.setLevel(static_cast<int>(level->as<Int>().to_int64()));
+        }
+        std::string line = adapter.__repr__().utf8() + " name=" + adapter.name().utf8() +
+            " effective=" + std::to_string(adapter.getEffectiveLevel()) +
+            " logger=" + adapter.logger->__repr__().utf8() + " hasHandlers=" + (adapter.hasHandlers() ? "True" : "False") +
+            " disable=" + std::to_string(adapter.manager().disable()) +
+            " same_manager=" + (&adapter.manager() == &lg::getLogger(str("x")).manager() ? "True" : "False") + " ";
+        for (int level : {lg::DEBUG, lg::INFO, lg::WARNING, lg::ERROR, lg::CRITICAL}) line += adapter.isEnabledFor(level) ? "1" : "0";
+        print(line);
     } else if (op == "shutdown") {
         lg::shutdown();
     }

@@ -199,6 +199,57 @@ SCENARIOS = {
         {"op": "dictConfig", "config": {"version": 1, "root": {"level": "NOPE"}}},
         {"op": "dictConfig", "config": {"version": 1, "incremental": True, "handlers": {"ghost": {"level": "INFO"}}}},
     ],
+    "adapter puts its extra on records": [
+        {"op": "basicConfig", "level": 20, "stream": "stdout",
+         "format": "%(levelname)s|%(name)s|%(request)s|%(page)s|%(message)s"},
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r1", "page": 3}),
+         "method": "info", "msg": "loaded %s", "args": [tag("x")]},
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r1", "page": 3}),
+         "method": "debug", "msg": "not shown"},
+        # Without merge_extra the call's extra is replaced by the adapter's.
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r1", "page": 3}),
+         "method": "warning", "msg": "replaced", "callextra": tag({"page": 9})},
+        # With merge_extra the call's extra goes over the adapter's.
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r1", "page": 3}), "merge": True,
+         "method": "warning", "msg": "merged %d", "args": [tag(1)], "callextra": tag({"page": 9})},
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r2", "page": 4}), "merge": True,
+         "method": "error", "msg": "no call extra"},
+        {"op": "adapter", "logger": "engine.sub", "merge": True,
+         "method": "critical", "msg": "adapter extra None", "callextra": tag({"request": "c", "page": 0})},
+        {"op": "adapter", "logger": "engine", "extra": tag({"request": "r3", "page": 5}),
+         "method": "log", "level": 25, "msg": "custom level %s", "args": [tag(25)]},
+    ],
+    "a process() override changes the message": [
+        {"op": "basicConfig", "level": 10, "stream": "stdout", "format": "%(levelname)s|%(ctx)s|%(message)s"},
+        {"op": "adapter", "kind": "prefix", "logger": "p", "extra": tag({"ctx": "req-7"}),
+         "method": "info", "msg": "%s items", "args": [tag(5)]},
+        {"op": "adapter", "kind": "prefix", "logger": "p", "extra": tag({"ctx": "req-8"}), "merge": True,
+         "method": "debug", "msg": "merged %s/%s", "args": [tag("a"), tag(2)], "callextra": tag({"ctx": "call"})},
+    ],
+    "exceptions through an adapter": [
+        {"op": "basicConfig", "level": 10, "stream": "stdout", "format": "%(levelname)s|%(job)s|%(message)s"},
+        {"op": "adapter", "logger": "jobs", "extra": tag({"job": 12}), "method": "exception",
+         "msg": "job failed", "exc": "bad input"},
+        {"op": "adapter", "logger": "jobs", "extra": tag({"job": 13}), "method": "error",
+         "msg": "with exc_info", "exc": "worse input"},
+    ],
+    "adapters delegate levels to their logger": [
+        {"op": "basicConfig", "level": 30, "stream": "stdout", "format": "%(levelname)s|%(message)s"},
+        {"op": "adapterShow", "logger": "lvl"},
+        {"op": "adapterShow", "logger": "lvl", "setLevel": "DEBUG"},
+        {"op": "show", "logger": "lvl"},
+        {"op": "adapter", "logger": "lvl", "extra": tag({}), "method": "debug", "msg": "now enabled"},
+        {"op": "adapterShow", "logger": "lvl", "setLevel": 40},
+        {"op": "adapter", "logger": "lvl", "extra": tag({}), "method": "warning", "msg": "now disabled"},
+        {"op": "disable", "level": 40},
+        {"op": "adapterShow", "logger": "lvl"},
+        {"op": "adapterShow", "logger": "lvl.child"},
+    ],
+    "an adapter without the field a format needs": [
+        {"op": "basicConfig", "level": 10, "stream": "stdout", "format": "%(request)s|%(message)s"},
+        {"op": "adapter", "logger": "bare", "method": "info", "msg": "no extra at all"},
+        {"op": "adapter", "logger": "bare", "extra": tag({"request": "ok"}), "method": "info", "msg": "fine"},
+    ],
 }
 
 
@@ -256,6 +307,42 @@ def run_scenario(steps):
                     target(level, step["msg"], *args, exc_info=True, **kwargs)
             else:
                 target(level, step["msg"], *args, **kwargs)
+        elif op == "adapter":
+            class Prefix(logging.LoggerAdapter):
+                def process(self, msg, kwargs):
+                    msg, kwargs = super().process(msg, kwargs)
+                    return "[%s] %s" % (self.extra["ctx"], msg), kwargs
+
+            cls = Prefix if step.get("kind") == "prefix" else logging.LoggerAdapter
+            extra = untag(step["extra"]) if "extra" in step else None
+            adapter = cls(logging.getLogger(step["logger"]), extra, merge_extra=step.get("merge", False))
+            method = step["method"]
+            args = [untag(a) for a in step.get("args", [])]
+            kwargs = {"extra": untag(step["callextra"])} if "callextra" in step else {}
+            target = getattr(adapter, method)
+            if method == "log":
+                target = lambda *a, **k: adapter.log(step["level"], *a, **k)
+            if "exc" in step:
+                try:
+                    raise ValueError(step["exc"])
+                except ValueError:
+                    if method == "exception":
+                        target(step["msg"], *args, **kwargs)
+                    else:
+                        target(step["msg"], *args, exc_info=True, **kwargs)
+            else:
+                target(step["msg"], *args, **kwargs)
+        elif op == "adapterShow":
+            adapter = logging.LoggerAdapter(logging.getLogger(step["logger"]))
+            if "setLevel" in step:
+                adapter.setLevel(step["setLevel"])
+            line = (f"{adapter!r} name={adapter.name} effective={adapter.getEffectiveLevel()}"
+                    f" logger={adapter.logger!r} hasHandlers={adapter.hasHandlers()}"
+                    f" disable={adapter.manager.disable}"
+                    f" same_manager={adapter.manager is logging.getLogger('x').manager} ")
+            for level in (logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR, logging.CRITICAL):
+                line += "1" if adapter.isEnabledFor(level) else "0"
+            print(line)
         elif op == "setLevel":
             logging.getLogger(step["logger"]).setLevel(step["level"])
         elif op == "propagate":

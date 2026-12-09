@@ -86,6 +86,39 @@ void exceptions_and_extra() {
     // [end]
 }
 
+// [example: adapters-class]
+// An adapter that also puts its context in the message.
+struct Tagged : logging::LoggerAdapter {
+    using logging::LoggerAdapter::LoggerAdapter;
+    void process(str& msg, logging::LogKwargs& kwargs) override {
+        logging::LoggerAdapter::process(msg, kwargs);  // sets the record's extra
+        msg = str("[") + extra->at("request").__str__() + str("] ") + msg;
+    }
+};
+// [end]
+
+void adapters() {
+    auto& out = logging::getLogger("engine");
+    out.set_propagate(false);
+    out.setLevel(logging::DEBUG);
+    auto console = std::make_shared<logging::StreamHandler>(sys::stdout_());
+    console->setFormatter(logging::Formatter("%(levelname)s %(request)s/%(page)s %(message)s"));
+    out.addHandler(console);
+    // [example: adapters]
+    auto& log = logging::getLogger("engine");  // a fixed logger; the context is per adapter
+    logging::LoggerAdapter request(log, Dict{{"request", "r-17"}, {"page", "-"}});
+    request.info("started");
+
+    // merge_extra (Python 3.13): a call's extra goes over the adapter's.
+    logging::LoggerAdapter pages(log, Dict{{"request", "r-17"}, {"page", "-"}}, true);
+    for (int page = 1; page <= 2; ++page) pages.debug("rendered", kw::extra = Dict{{"page", page}});
+
+    Tagged tagged(log, Dict{{"request", "r-18"}, {"page", 3}});
+    tagged.warning("slow page: %.1f s", 2.5);
+    print(tagged.__repr__(), tagged.isEnabledFor(logging::DEBUG));
+    // [end]
+}
+
 void times() {
     // [example: times]
     logging::LogRecord record = logging::makeLogRecord(
@@ -154,6 +187,7 @@ int main() {
     section("hierarchy", hierarchy);
     section("handlers", handlers);
     section("exceptions-and-extra", exceptions_and_extra);
+    section("adapters", adapters);
     section("times", times);
     section("rotating", rotating);
     section("dict-config", dict_config);

@@ -31,23 +31,26 @@ In other words, the goal is not “reimplement all of Python.” The goal is to 
 - Builtin-style helpers like `repr`, `len`, `hash`, `iter`, `next`, `sorted`, `reversed`, `enumerate`, `zip`
 - `open`, `print` and `input`, and `sys.stdin` / `stdout` / `stderr`
 
-and these standard library modules, each with its own documentation and examples (which the tests
-compile, run and compare with the documents):
+and these modules (Python's standard library's, and httpx), each with its own documentation and
+examples (which the tests compile, run and compare with the documents):
 
 | Module | Include, CMake target | Documentation |
 |---|---|---|
 | Containers and loops (`List`, `Dict`, `Set`, `range`, `sum`, ...) | `<pyish.h>`, `pyish` | [docs/containers.md](docs/containers.md) |
 | `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish` | [docs/str.md](docs/str.md) |
 | `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish` | [docs/io.md](docs/io.md) |
+| `asyncio` (coroutines, tasks, `gather`, cancellation, timeouts; on kqueue or epoll) | `<pyish/asyncio.h>`, `pyasyncio` | [modules/asyncio](modules/asyncio/README.md) |
 | `collections` (`Counter`, `defaultdict`, `deque`, `OrderedDict`) | `<pyish/collections.h>`, `pycollections` | [modules/collections](modules/collections/README.md) |
+| `httpx` (Python's HTTP client: `Client`, `AsyncClient`, on libcurl) | `<pyish/httpx.h>`, `pyhttpx` | [modules/httpx](modules/httpx/README.md) |
 | `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
 | `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
 | `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyre` | [modules/re](modules/re/README.md) |
 | `time` | `<pyish/time.h>`, `pytime` | [modules/time](modules/time/README.md) |
+| `urllib.parse` | `<pyish/urllib/parse.h>`, `pyurllib` | [modules/urllib](modules/urllib/README.md) |
 
-Their behavior is Python's, checked against CPython by differential tests, and they are faster
-than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
+Their behavior is Python's, checked by differential tests against CPython (and httpx against
+httpx 0.29), and they are faster than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
 `Unsupported`; each document lists what is not there yet.
 
 ## Example
@@ -143,7 +146,8 @@ Requirements:
 
 - CMake 3.20+
 - A C++20 compiler
-- Python 3, optional: enables the differential tests (the per-code-point Unicode test needs a Python with the same Unicode version as the tables, e.g. 3.14 for 16.0; with another it is skipped)
+- libcurl 7.80+ with its headers, for `httpx`: macOS includes it; on Linux install `libcurl4-openssl-dev` (Debian, Ubuntu) or `libcurl-devel` (Fedora)
+- Python 3, optional: enables the differential tests (the per-code-point Unicode test needs a Python with the same Unicode version as the tables, e.g. 3.14 for 16.0; with another it is skipped). httpx's need a Python with httpx installed: `-DPYISH_HTTPX_PYTHON=/path/to/venv/bin/python`
 
 Build (defaults to a Release build):
 
@@ -187,3 +191,16 @@ alike, as long as copies carry the copyright and permission notice. These parts 
   its JIT compiler, sljit, is under the 2-clause BSD licence. A binary distribution of the `re`
   module reproduces PCRE2's copyright notices; under PCRE2's exemption, software that includes
   such a package does not have to, unless it uses PCRE2 directly.
+- `re`'s pattern parser and `urllib.parse` are translations of CPython's `Lib/re/_parser.py` and
+  `Lib/urllib/parse.py`, which are under the [PSF License](https://docs.python.org/3/license.html)
+  (Copyright (c) 2001 Python Software Foundation; All Rights Reserved).
+- `httpx`'s URL parser, models and client logic are translations of
+  [httpx](https://github.com/encode/httpx) 0.29, under the BSD 3-Clause licence (Copyright (c)
+  2019, Encode OSS Ltd.), in [modules/httpx/LICENSE-httpx.md](modules/httpx/LICENSE-httpx.md);
+  its IDNA code follows the [idna](https://github.com/kjd/idna) package, BSD 3-Clause, in
+  [modules/httpx/LICENSE-idna.md](modules/httpx/LICENSE-idna.md), whose tables
+  `src/idna_tables.cpp` is generated from. Software that ships the `httpx` module carries those
+  notices too.
+- `httpx` uses the system's [libcurl](https://curl.se/libcurl/), linked dynamically and not
+  distributed with pyish; libcurl is under the [curl licence](https://curl.se/docs/copyright.html),
+  an MIT-style licence.

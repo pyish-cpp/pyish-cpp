@@ -861,6 +861,50 @@ void detail::ensure_configured() {
     if (root().handlers().empty()) basicConfig();
 }
 
+// ===== Manager and LoggerAdapter =====
+
+Logger& Manager::root() const { return logging::root(); }
+Logger& Manager::getLogger(const str& name) const { return logging::getLogger(name); }
+int Manager::disable() const { return disable_level.load(); }
+
+std::vector<str> Manager::loggerDict() const {
+    std::vector<str> out;
+    for (const std::string& name : detail::logger_names()) out.emplace_back(name);
+    return out;
+}
+
+Manager& Logger::manager() const {
+    static Manager the_manager;
+    return the_manager;
+}
+
+void LoggerAdapter::process(str&, LogKwargs& kwargs) {
+    // Python 3.13's LoggerAdapter.process.
+    if (merge_extra && kwargs.extra) {
+        if (extra) {
+            Dict merged = *extra;
+            merged.update(*kwargs.extra);
+            kwargs.set_extra(std::move(merged));
+        }
+    } else {
+        kwargs.extra = extra ? &*extra : nullptr;
+    }
+}
+
+void LoggerAdapter::emit_processed_(int level, const detail::message& msg, std::vector<AnyObject> args, LogKwargs& kwargs) {
+    str text = msg.text;
+    process(text, kwargs);
+    detail::call_options options;
+    options.exc_info = kwargs.exc_info;
+    options.stack_info = kwargs.stack_info;
+    options.extra = kwargs.extra;
+    logger->emit_call(level, detail::message(text, msg.where), std::move(args), options);
+}
+
+str LoggerAdapter::__repr__() const {
+    return str("<LoggerAdapter " + logger->name().utf8() + " (" + getLevelName(logger->getEffectiveLevel()).utf8() + ")>");
+}
+
 void disable(int level) {
     disable_level.store(level);
     bump_generation();
