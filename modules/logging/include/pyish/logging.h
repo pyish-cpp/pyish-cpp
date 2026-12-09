@@ -393,8 +393,12 @@ public:
 
     str __repr__() const;  // <Logger app.db (INFO)>
 
+    // Python's Logger.manager: the registry the logger belongs to.
+    class Manager& manager() const;
+
 private:
     friend struct manager_access;
+    friend class LoggerAdapter;
     explicit Logger(str name, int level = NOTSET);
     template<typename... Args>
     void log_(int level, const detail::message& msg, const Args&... args) {
@@ -421,6 +425,109 @@ private:
 // The logger with this name (the root logger for "" or "root"), made on first use.
 Logger& getLogger(const str& name = str());
 Logger& root();
+
+// Python's logging.Manager: the registry of loggers (Logger::manager() and
+// LoggerAdapter::manager() return it). There is one, as in Python.
+class Manager {
+public:
+    Logger& root() const;
+    Logger& getLogger(const str& name) const;
+    int disable() const;                  // the level logging.disable() set
+    std::vector<str> loggerDict() const;  // the names of the loggers made so far
+};
+
+// ——— LoggerAdapter ———
+
+// The keyword arguments of a log call, as LoggerAdapter::process sees them (Python's kwargs
+// dict). extra is nullptr when absent or None; otherwise it points at the call's Dict, the
+// adapter's, or one these kwargs own (set_extra).
+struct LogKwargs {
+    std::exception_ptr exc_info;
+    bool stack_info = false;
+    const Dict* extra = nullptr;
+
+    LogKwargs() = default;
+    LogKwargs(const LogKwargs&) = delete;
+    LogKwargs& operator=(const LogKwargs&) = delete;
+
+    void set_extra(Dict value) {
+        owned_ = std::move(value);
+        extra = &*owned_;
+    }
+
+private:
+    std::optional<Dict> owned_;
+};
+
+// Python's logging.LoggerAdapter: a logger that adds context to every call. The default
+// process() puts the adapter's extra in each record (with merge_extra, the call's extra is
+// merged over it, as in Python 3.13); override process() to change the message or the
+// keyword arguments. A disabled call costs what it costs on the Logger: the level test, before
+// anything else is done. Adapters are cheap to make (no registry, no lock) and may be used from
+// any thread.
+//
+//     logging::LoggerAdapter log(logging::getLogger("engine"), Dict{{"request", id}});
+//     log.info("page %s done", page);  // the record has record.request == id
+class LoggerAdapter {
+public:
+    explicit LoggerAdapter(Logger& logger, std::optional<Dict> extra = std::nullopt, bool merge_extra = false)
+        : logger(&logger), extra(std::move(extra)), merge_extra(merge_extra) {}
+    virtual ~LoggerAdapter() = default;
+    LoggerAdapter(const LoggerAdapter&) = default;
+    LoggerAdapter& operator=(const LoggerAdapter&) = default;
+
+    Logger* logger;
+    std::optional<Dict> extra;  // nullopt is None
+    bool merge_extra;
+
+    // Python returns (msg, kwargs); here process() changes them in place.
+    virtual void process(str& msg, LogKwargs& kwargs);
+
+    template<typename... Args>
+    void debug(const detail::message& msg, const Args&... args) { if (logger->isEnabledFor(DEBUG)) emit_(DEBUG, msg, args...); }
+    template<typename... Args>
+    void info(const detail::message& msg, const Args&... args) { if (logger->isEnabledFor(INFO)) emit_(INFO, msg, args...); }
+    template<typename... Args>
+    void warning(const detail::message& msg, const Args&... args) { if (logger->isEnabledFor(WARNING)) emit_(WARNING, msg, args...); }
+    template<typename... Args>
+    void error(const detail::message& msg, const Args&... args) { if (logger->isEnabledFor(ERROR)) emit_(ERROR, msg, args...); }
+    template<typename... Args>
+    void critical(const detail::message& msg, const Args&... args) { if (logger->isEnabledFor(CRITICAL)) emit_(CRITICAL, msg, args...); }
+    // error() with the exception being handled (exc_info=True unless the call gives one).
+    template<typename... Args>
+    void exception(const detail::message& msg, const Args&... args) {
+        if (logger->isEnabledFor(ERROR)) emit_(ERROR, msg, kw::exc_info = true, args...);
+    }
+    template<typename... Args>
+    void log(int level, const detail::message& msg, const Args&... args) {
+        if (logger->isEnabledFor(level)) emit_(level, msg, args...);
+    }
+
+    bool isEnabledFor(int level) const { return logger->isEnabledFor(level); }
+    void setLevel(int level) { logger->setLevel(level); }
+    void setLevel(const str& level) { logger->setLevel(level); }
+    int getEffectiveLevel() const { return logger->getEffectiveLevel(); }
+    bool hasHandlers() const { return logger->hasHandlers(); }
+    Manager& manager() const { return logger->manager(); }
+    const str& name() const noexcept { return logger->name(); }
+
+    virtual str __repr__() const;  // <LoggerAdapter engine (INFO)>
+
+private:
+    template<typename... Args>
+    void emit_(int level, const detail::message& msg, const Args&... args) {
+        std::vector<AnyObject> items;
+        detail::call_options options;
+        items.reserve(sizeof...(Args));
+        detail::collect(items, options, args...);
+        LogKwargs kwargs;
+        kwargs.exc_info = std::move(options.exc_info);
+        kwargs.stack_info = options.stack_info;
+        kwargs.extra = options.extra;
+        emit_processed_(level, msg, std::move(items), kwargs);
+    }
+    void emit_processed_(int level, const detail::message& msg, std::vector<AnyObject> args, LogKwargs& kwargs);
+};
 
 // Python's basicConfig keyword arguments. Designated initializers must follow this order:
 //     basicConfig({.level = INFO, .format = "...", .stream = &sys::stdout_()});

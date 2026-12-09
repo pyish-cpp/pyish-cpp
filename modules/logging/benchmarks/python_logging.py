@@ -37,6 +37,21 @@ with tempfile.TemporaryDirectory() as tmp:
     null.addHandler(logging.NullHandler())
     run("info -> NullHandler", 200000, lambda i: null.info("value %d", i))
 
+    context = {"request": "r-1234", "page": 3, "stage": "render"}
+    quiet_adapter = logging.LoggerAdapter(quiet, context)
+    run('adapter: disabled debug("%d", i)', 2000000, lambda i: quiet_adapter.debug("value %d", i))
+    run("adapter: make one (3-key extra)", 2000000, lambda i: logging.LoggerAdapter(quiet, context).debug("value %d", i))
+    null_adapter = logging.LoggerAdapter(null, context)
+    run("adapter: info -> NullHandler", 200000, lambda i: null_adapter.info("value %d", i))
+    merging = logging.LoggerAdapter(null, context, merge_extra=True)
+    run("adapter: merge_extra info -> NullHandler", 200000, lambda i: merging.info("value %d", i, extra={"page": 4}))
+    with_fields = logging.getLogger("bench.fields")
+    with_fields.setLevel(logging.INFO)
+    with_fields.propagate = False
+    with_fields.addHandler(file_handler(path, "%(levelname)s:%(request)s:%(page)s:%(message)s"))
+    file_adapter = logging.LoggerAdapter(with_fields, context)
+    run("adapter: info -> file with extra fields", 200000, lambda i: file_adapter.info("value %d", i))
+
     plain = logging.getLogger("bench.plain")
     plain.setLevel(logging.INFO)
     plain.propagate = False

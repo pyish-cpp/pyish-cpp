@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <mutex>
+#include <thread>
+
 #include <thread>
 
 namespace pyish {
@@ -103,6 +107,86 @@ TEST(LoggingTest, ThreadsLogTogether) {
     for (auto& thread : threads) thread.join();
     EXPECT_EQ(out->lines.size(), 2000u);
     EXPECT_NE(out->records.back().threadName.utf8(), "MainThread");
+}
+
+// A handler that routes records by the context an adapter put on them, as an engine's would.
+class Router : public lg::Handler {
+public:
+    void emit(lg::LogRecord& record) override {
+        std::lock_guard<std::mutex> lock(mutex);
+        const std::string path = record.extra.get("path").__str__().utf8();
+        routed[path].push_back(record.getMessage().utf8());
+    }
+    std::mutex mutex;
+    std::map<std::string, std::vector<std::string>> routed;
+};
+
+struct Nested : lg::LoggerAdapter {
+    using lg::LoggerAdapter::LoggerAdapter;
+    void process(str& msg, lg::LogKwargs& kwargs) override {
+        lg::LoggerAdapter::process(msg, kwargs);
+        msg = extra->at("path").__str__() + str(": ") + msg;
+    }
+};
+
+TEST(LoggingTest, AdaptersCarryContext) {
+    auto& log = lg::getLogger("adapted");
+    auto out = capture(log, "%(levelname)s %(request)s %(message)s");
+    const int line = __LINE__ + 2;
+    lg::LoggerAdapter adapter(log, Dict{{"request", "r1"}});
+    adapter.info("step %d", 1);
+    adapter.debug("detail");
+    ASSERT_EQ(out->lines.size(), 2u);
+    EXPECT_EQ(out->lines[0], "INFO r1 step 1");
+    EXPECT_EQ(out->records[0].lineno, line);  // the caller's line, not the adapter's
+    EXPECT_EQ(adapter.__repr__().utf8(), "<LoggerAdapter adapted (DEBUG)>");
+    EXPECT_EQ(adapter.name(), str("adapted"));
+    EXPECT_EQ(&adapter.manager().getLogger("adapted"), &log);
+
+    // merge_extra: the call's extra over the adapter's; without it, the adapter's only.
+    lg::LoggerAdapter merging(log, Dict{{"request", "r2"}, {"page", 1}}, true);
+    merging.warning("m", kw::extra = Dict{{"request", "call"}});
+    EXPECT_EQ(out->records.back().extra.at("request").as<str>(), str("call"));
+    EXPECT_EQ(out->records.back().extra.at("page").as<Int>(), Int(1));
+    adapter.warning("m", kw::extra = Dict{{"request", "call"}});
+    EXPECT_EQ(out->records.back().extra.at("request").as<str>(), str("r1"));
+
+    // exception() takes the exception being handled.
+    try {
+        throw ValueError("boom");
+    } catch (...) {
+        adapter.exception("failed");
+    }
+    EXPECT_TRUE(out->records.back().exc_info != nullptr);
+    EXPECT_EQ(out->records.back().levelname, str("ERROR"));
+
+    // Levels are the logger's.
+    adapter.setLevel(lg::ERROR);
+    EXPECT_EQ(log.level(), lg::ERROR);
+    EXPECT_FALSE(adapter.isEnabledFor(lg::WARNING));
+    EXPECT_EQ(adapter.getEffectiveLevel(), lg::ERROR);
+}
+
+TEST(LoggingTest, AdaptersOnManyThreads) {
+    auto& log = lg::getLogger("engine.pages");
+    log.setLevel(lg::INFO);
+    log.set_propagate(false);
+    auto router = std::make_shared<Router>();
+    log.addHandler(router);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t) {
+        threads.emplace_back([&log, t] {
+            for (int page = 0; page < 50; ++page) {
+                Nested adapter(log, Dict{{"path", "req" + std::to_string(t) + "/page" + std::to_string(page % 2)}});
+                adapter.info("rendered %d", page);
+                adapter.debug("not emitted");
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    EXPECT_EQ(router->routed.size(), 16u);
+    EXPECT_EQ(router->routed["req3/page1"].size(), 25u);
+    EXPECT_EQ(router->routed["req3/page1"].front(), "req3/page1: rendered 1");
 }
 
 TEST(LoggingTest, ConfigurationErrorsKeepTheirCause) {

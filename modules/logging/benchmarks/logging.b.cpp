@@ -46,6 +46,27 @@ int main() {
     null.addHandler(std::make_shared<lg::NullHandler>());
     run("info -> NullHandler", 200000, [&](int i) { null.info("value %d", i); });
 
+    // LoggerAdapter: context on every record, from a fixed set of loggers.
+    const Dict context{{"request", "r-1234"}, {"page", 3}, {"stage", "render"}};
+    lg::LoggerAdapter quiet_adapter(quiet, context);
+    run("adapter: disabled debug(\"%d\", i)", 2000000, [&](int i) { quiet_adapter.debug("value %d", i); });
+    run("adapter: make one (3-key extra)", 2000000, [&](int i) {
+        lg::LoggerAdapter made(quiet, context);
+        made.debug("value %d", i);
+    });
+    lg::LoggerAdapter null_adapter(null, context);
+    run("adapter: info -> NullHandler", 200000, [&](int i) { null_adapter.info("value %d", i); });
+    lg::LoggerAdapter merging(null, context, true);
+    const Dict call_extra{{"page", 4}};
+    run("adapter: merge_extra info -> NullHandler", 200000,
+        [&](int i) { merging.info("value %d", i, kw::extra = call_extra); });
+    auto& with_fields = lg::getLogger("bench.fields");
+    with_fields.setLevel(lg::INFO);
+    with_fields.set_propagate(false);
+    with_fields.addHandler(file_handler(path, "%(levelname)s:%(request)s:%(page)s:%(message)s"));
+    lg::LoggerAdapter file_adapter(with_fields, context);
+    run("adapter: info -> file with extra fields", 200000, [&](int i) { file_adapter.info("value %d", i); });
+
     auto& plain = lg::getLogger("bench.plain");
     plain.setLevel(lg::INFO);
     plain.set_propagate(false);
