@@ -6,7 +6,7 @@ decompression come from curl, and requests run concurrently from threads (`Clien
 coroutines (`AsyncClient`).
 
 ```cpp
-#include <pyish/httpx.h>  // CMake: target_link_libraries(app PRIVATE pyhttpx)
+#include <pyish/httpx.h>  // CMake: target_link_libraries(app PRIVATE pyish::httpx)
 ```
 
 Everything is in `pyish::httpx`. The models (`URL`, `QueryParams`, `Headers`, `Request`,

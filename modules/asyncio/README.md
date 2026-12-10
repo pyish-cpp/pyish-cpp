@@ -5,7 +5,7 @@ for something (a timer, the network, another task), with Python's rules for task
 cancellation and timeouts.
 
 ```cpp
-#include <pyish/asyncio.h>  // CMake: target_link_libraries(app PRIVATE pyasyncio)
+#include <pyish/asyncio.h>  // CMake: target_link_libraries(app PRIVATE pyish::asyncio)
 ```
 
 | Python | pyish |

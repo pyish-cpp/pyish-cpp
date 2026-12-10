@@ -3,7 +3,7 @@ add_executable(itertools_tests
 )
 
 target_link_libraries(itertools_tests PRIVATE
-    itertools
+    pyitertools
     GTest::gtest_main
 )
 

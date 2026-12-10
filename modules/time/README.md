@@ -4,7 +4,7 @@ Python's `time` module: clocks, `struct_time`, conversions between seconds and c
 `strftime`, and the local time zone.
 
 ```cpp
-#include <pyish/time.h>        // CMake: target_link_libraries(app PRIVATE pytime)
+#include <pyish/time.h>        // CMake: target_link_libraries(app PRIVATE pyish::time)
 ```
 
 The header is `<pyish/time.h>` rather than `<time.h>`, which would hide the C library's. Seconds are

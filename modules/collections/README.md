@@ -3,7 +3,7 @@
 Python's `collections` module: `Counter`, `defaultdict`, `deque` and `OrderedDict`.
 
 ```cpp
-#include <pyish/collections.h>  // CMake: target_link_libraries(app PRIVATE pycollections)
+#include <pyish/collections.h>  // CMake: target_link_libraries(app PRIVATE pyish::collections)
 ```
 
 Everything is in `pyish::collections`. Keys are any hashable pyish value, and are looked up

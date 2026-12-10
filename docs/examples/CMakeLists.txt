@@ -12,7 +12,7 @@ foreach(name containers io str)
 endforeach()
 
 add_executable(readme_examples readme_examples.cpp)
-target_link_libraries(readme_examples PRIVATE pylogging json)
+target_link_libraries(readme_examples PRIVATE pylogging pyjson)
 if(Python3_Interpreter_FOUND)
     add_test(NAME readme_examples
         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/scripts/check_examples.py

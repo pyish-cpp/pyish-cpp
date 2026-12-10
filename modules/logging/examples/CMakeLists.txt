@@ -1,5 +1,5 @@
 add_executable(logging_examples logging_examples.cpp)
-target_link_libraries(logging_examples PRIVATE pylogging json)
+target_link_libraries(logging_examples PRIVATE pylogging pyjson)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

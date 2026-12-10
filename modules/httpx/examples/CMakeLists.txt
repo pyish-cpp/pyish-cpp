@@ -1,5 +1,5 @@
 add_executable(httpx_examples httpx_examples.cpp)
-target_link_libraries(httpx_examples PRIVATE pyhttpx json)
+target_link_libraries(httpx_examples PRIVATE pyhttpx pyjson)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

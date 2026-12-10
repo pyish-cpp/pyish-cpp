@@ -1,6 +1,6 @@
 # The pyish core: mostly header-only, plus the Unicode tables and the code that reads them, and
 # io (files, print, input), compiled once here instead of in every file that includes pyish.h.
-add_library(pyish SHARED
+pyish_add_library(pyish core
     unicode.cpp
     unicode_tables.cpp
     io.cpp

@@ -4,7 +4,7 @@ Python's `re` module: regular expressions with Python's syntax, Python's meaning
 API, matched by [PCRE2](https://github.com/PCRE2Project/pcre2) and its JIT compiler.
 
 ```cpp
-#include <pyish/re.h>  // CMake: target_link_libraries(app PRIVATE pyre)
+#include <pyish/re.h>  // CMake: target_link_libraries(app PRIVATE pyish::re)
 ```
 
 Everything is in `pyish::re`. A pattern is parsed by a port of CPython's `re/_parser.py` (the

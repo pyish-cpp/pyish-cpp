@@ -1,9 +1,11 @@
 # httpx on libcurl. libcurl is the system's, linked dynamically: macOS ships it, and Linux
 # distributions package it (libcurl4-openssl-dev, libcurl-devel), so its security fixes
 # arrive with system updates.
-find_package(CURL 7.80 REQUIRED)
+if(NOT CURL_FOUND)
+    find_package(CURL 7.80 REQUIRED)
+endif()
 
-add_library(pyhttpx SHARED
+pyish_add_library(pyhttpx httpx
     src/urls.cpp
     src/models.cpp
     src/transport.cpp
@@ -13,7 +15,7 @@ add_library(pyhttpx SHARED
 
 target_link_libraries(pyhttpx
     PUBLIC pyish pyasyncio
-    PRIVATE pyurllib json CURL::libcurl
+    PRIVATE pyurllib pyjson CURL::libcurl
 )
 
 # The header is <pyish/httpx.h>.
@@ -36,6 +38,4 @@ install(FILES include/pyish/httpx.h
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-add_subdirectory(examples)
-add_subdirectory(benchmarks)
+pyish_module_extras()

@@ -1,5 +1,5 @@
 add_executable(itertools_examples itertools_examples.cpp)
-target_link_libraries(itertools_examples PRIVATE itertools)
+target_link_libraries(itertools_examples PRIVATE pyitertools)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
