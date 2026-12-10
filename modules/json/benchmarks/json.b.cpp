@@ -32,14 +32,14 @@ int main() {
     using namespace pyish;
 
     const AnyObject payload = pyish::json::benchmark_support::make_payload();
-    const str encoded = pyish::json::dumps(payload);
+    const str encoded = pyish::json::dumps(payload, {.separators = pyish::json::compact});
     const std::size_t bytes = encoded.utf8().size();
 
     const int dump_iterations = 50;
     const int load_iterations = 50;
 
     const double dump_ms = benchmark_ms([&]() {
-        volatile auto out = pyish::json::dumps(payload);
+        volatile auto out = pyish::json::dumps(payload, {.separators = pyish::json::compact});
         (void)out;
     }, dump_iterations);
 

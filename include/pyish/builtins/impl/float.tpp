@@ -18,9 +18,69 @@ inline std::string trim_float_literal(std::string s) {
     return s.substr(start, end - start + 1);
 }
 
-// Python's repr(float): the fewest digits that read back as the same double, in exponent
-// form when the decimal point would be more than 16 digits right of the first digit or 4 or
-// more left of it ("1e+16", "1e-05"), else positional with at least ".0".
+} // namespace
+
+namespace detail {
+
+// Python's repr(float) of a finite value, written to out (at least 32 bytes); returns its
+// length. The fewest digits that read back as the same double, in exponent form when the
+// decimal point would be more than 16 digits right of the first digit or 4 or more left of it
+// ("1e+16", "1e-05"), else positional with at least ".0".
+inline std::size_t format_finite_float(double value, char* out) noexcept {
+    char buffer[32];
+    const auto written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
+    const char* p = buffer;
+    const char* end = written.ptr;  // "-1.25e+16"
+    char* o = out;
+    if (*p == '-') {
+        *o++ = '-';
+        ++p;
+    }
+    const char* e = p;
+    while (*e != 'e') ++e;
+    // The significant digits: p[0], then p[2, e) after the '.'.
+    char digits[24];
+    std::size_t n = 0;
+    digits[n++] = p[0];
+    for (const char* q = p + 2; q < e; ++q) digits[n++] = *q;
+    int exponent = 0;
+    std::from_chars(e + (e[1] == '+' ? 2 : 1), end, exponent);
+    const int point = exponent + 1;  // digits are 0.d1d2... times 10**point
+    auto put = [&](const char* text, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) *o++ = text[i];
+    };
+
+    if (point > 16 || point <= -4) {
+        *o++ = digits[0];
+        if (n > 1) {
+            *o++ = '.';
+            put(digits + 1, n - 1);
+        }
+        *o++ = 'e';
+        *o++ = exponent < 0 ? '-' : '+';
+        const int magnitude = exponent < 0 ? -exponent : exponent;
+        if (magnitude < 10) *o++ = '0';
+        o = std::to_chars(o, o + 4, magnitude).ptr;
+    } else if (point <= 0) {
+        put("0.", 2);
+        for (int i = 0; i < -point; ++i) *o++ = '0';
+        put(digits, n);
+    } else if (static_cast<std::size_t>(point) >= n) {
+        put(digits, n);
+        for (std::size_t i = n; i < static_cast<std::size_t>(point); ++i) *o++ = '0';
+        put(".0", 2);
+    } else {
+        put(digits, static_cast<std::size_t>(point));
+        *o++ = '.';
+        put(digits + point, n - static_cast<std::size_t>(point));
+    }
+    return static_cast<std::size_t>(o - out);
+}
+
+} // namespace detail
+
+namespace {
+
 inline std::string format_float_value(double value) {
     if (std::isnan(value)) {
         return "nan";
@@ -28,46 +88,8 @@ inline std::string format_float_value(double value) {
     if (std::isinf(value)) {
         return std::signbit(value) ? "-inf" : "inf";
     }
-
     char buffer[32];
-    const auto written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::scientific);
-    std::string_view scientific(buffer, static_cast<std::size_t>(written.ptr - buffer));  // "-1.25e+16"
-    std::string result;
-    if (scientific.front() == '-') {
-        result += '-';
-        scientific.remove_prefix(1);
-    }
-    const std::size_t e = scientific.find('e');
-    std::string digits(1, scientific[0]);
-    if (e > 1) digits.append(scientific.substr(2, e - 2));
-    int exponent = 0;
-    std::from_chars(scientific.data() + e + (scientific[e + 1] == '+' ? 2 : 1), scientific.data() + scientific.size(), exponent);
-    const int point = exponent + 1;  // digits are 0.d1d2... times 10**point
-
-    if (point > 16 || point <= -4) {
-        result += digits[0];
-        if (digits.size() > 1) {
-            result += '.';
-            result.append(digits, 1, std::string::npos);
-        }
-        result += exponent < 0 ? "e-" : "e+";
-        const int magnitude = exponent < 0 ? -exponent : exponent;
-        if (magnitude < 10) result += '0';
-        result += std::to_string(magnitude);
-    } else if (point <= 0) {
-        result += "0.";
-        result.append(static_cast<std::size_t>(-point), '0');
-        result += digits;
-    } else if (static_cast<std::size_t>(point) >= digits.size()) {
-        result += digits;
-        result.append(static_cast<std::size_t>(point) - digits.size(), '0');
-        result += ".0";
-    } else {
-        result.append(digits, 0, static_cast<std::size_t>(point));
-        result += '.';
-        result.append(digits, static_cast<std::size_t>(point), std::string::npos);
-    }
-    return result;
+    return std::string(buffer, detail::format_finite_float(value, buffer));
 }
 
 } // namespace

@@ -54,9 +54,20 @@ void errors() {
     }
     try {
         json::dumps(Set{1, 2});
-    } catch (const json::JSONError& e) {
+    } catch (const TypeError& e) {                    // as Python's
         print("can't serialize:", str(e.what()));
     }
+    // [end]
+}
+
+void options() {
+    // [example: options]
+    Dict record{{"name", "Zoë"}, {"scores", List{9.5, 7}}, {"active", true}};
+    print(json::dumps(record));                                       // Python's default form
+    print(json::dumps(record, {.ensure_ascii = false, .separators = json::compact}));
+    print(json::dumps(record, {.indent = 2, .sort_keys = true}));
+    print(json::dumps(Dict{{1, "one"}, {None, "none"}}));              // keys as Python converts them
+    print(json::dumps(Set{3}, {.default_ = [](const AnyObject&) { return AnyObject(List{3}); }}));
     // [end]
 }
 
@@ -87,6 +98,7 @@ int main() {
     section("numbers", numbers);
     section("duplicates", duplicates);
     section("errors", errors);
+    section("options", options);
     section("files", files);
     return 0;
 }
