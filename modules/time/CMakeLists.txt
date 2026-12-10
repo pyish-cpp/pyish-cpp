@@ -1,4 +1,4 @@
-add_library(pytime SHARED
+pyish_add_library(pytime time
     src/time.cpp
 )
 
@@ -24,6 +24,4 @@ install(FILES include/pyish/time.h
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-
-add_subdirectory(examples)
+pyish_module_extras()

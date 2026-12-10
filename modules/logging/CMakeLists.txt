@@ -1,4 +1,4 @@
-add_library(pylogging SHARED
+pyish_add_library(pylogging logging
     src/logging.cpp
     src/config.cpp
 )
@@ -24,8 +24,4 @@ install(FILES include/pyish/logging.h
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-
-add_subdirectory(benchmarks)
-
-add_subdirectory(examples)
+pyish_module_extras()

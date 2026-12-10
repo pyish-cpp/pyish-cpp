@@ -36,18 +36,19 @@ examples (which the tests compile, run and compare with the documents):
 
 | Module | Include, CMake target | Documentation |
 |---|---|---|
-| Containers and loops (`List`, `Dict`, `Set`, `range`, `sum`, ...) | `<pyish.h>`, `pyish` | [docs/containers.md](docs/containers.md) |
-| `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish` | [docs/str.md](docs/str.md) |
-| `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish` | [docs/io.md](docs/io.md) |
-| `asyncio` (coroutines, tasks, `gather`, cancellation, timeouts; on kqueue or epoll) | `<pyish/asyncio.h>`, `pyasyncio` | [modules/asyncio](modules/asyncio/README.md) |
-| `collections` (`Counter`, `defaultdict`, `deque`, `OrderedDict`) | `<pyish/collections.h>`, `pycollections` | [modules/collections](modules/collections/README.md) |
-| `httpx` (Python's HTTP client: `Client`, `AsyncClient`, on libcurl) | `<pyish/httpx.h>`, `pyhttpx` | [modules/httpx](modules/httpx/README.md) |
-| `itertools` | `<itertools.h>`, `itertools` | [modules/itertools](modules/itertools/README.md) |
-| `json` | `<json.h>`, `json` | [modules/json](modules/json/README.md) |
-| `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pylogging` | [modules/logging](modules/logging/README.md) |
-| `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyre` | [modules/re](modules/re/README.md) |
-| `time` | `<pyish/time.h>`, `pytime` | [modules/time](modules/time/README.md) |
-| `urllib.parse` | `<pyish/urllib/parse.h>`, `pyurllib` | [modules/urllib](modules/urllib/README.md) |
+| Containers and loops (`List`, `Dict`, `Set`, `range`, `sum`, ...) | `<pyish.h>`, `pyish::core` | [docs/containers.md](docs/containers.md) |
+| `str` (methods, Unicode, `%` formatting, codecs) | `<pyish.h>`, `pyish::core` | [docs/str.md](docs/str.md) |
+| `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish::core` | [docs/io.md](docs/io.md) |
+| `asyncio` (coroutines, tasks, `gather`, cancellation, timeouts; on kqueue or epoll) | `<pyish/asyncio.h>`, `pyish::asyncio` | [modules/asyncio](modules/asyncio/README.md) |
+| `collections` (`Counter`, `defaultdict`, `deque`, `OrderedDict`) | `<pyish/collections.h>`, `pyish::collections` | [modules/collections](modules/collections/README.md) |
+| `httpx` (Python's HTTP client: `Client`, `AsyncClient`, on libcurl) | `<pyish/httpx.h>`, `pyish::httpx` | [modules/httpx](modules/httpx/README.md) |
+| `itertools` | `<itertools.h>`, `pyish::itertools` | [modules/itertools](modules/itertools/README.md) |
+| `json` | `<json.h>`, `pyish::json` | [modules/json](modules/json/README.md) |
+| `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pyish::logging` | [modules/logging](modules/logging/README.md) |
+| `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyish::re` | [modules/re](modules/re/README.md) |
+| `time` | `<pyish/time.h>`, `pyish::time` | [modules/time](modules/time/README.md) |
+| `unicodedata` (normalization: NFC, NFD, NFKC, NFKD; Unicode 16.0.0) | `<pyish/unicodedata.h>`, `pyish::unicodedata` | [modules/unicodedata](modules/unicodedata/README.md) |
+| `urllib.parse` | `<pyish/urllib/parse.h>`, `pyish::urllib` | [modules/urllib](modules/urllib/README.md) |
 
 Their behavior is Python's, checked by differential tests against CPython (and httpx against
 httpx 0.29), and they are faster than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
@@ -167,6 +168,39 @@ ctest --output-on-failure
 
 The differential tests in `tests/differential` run `Int` arithmetic, `str` methods, `%` formatting and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython; `time` and `logging` have their own, in their modules' `tests`. Every example in this README, `docs/` and the modules' READMEs is compiled, run and compared with the document (`scripts/check_examples.py`). `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
+## Using pyish in another project
+
+Add pyish with `FetchContent` (or `add_subdirectory`), pinned to a commit or a release archive,
+and link the modules you use by their `pyish::` names:
+
+```cmake
+include(FetchContent)
+set(PYISH_MODULES logging CACHE STRING "")   # only logging, and what it needs (time, core)
+FetchContent_Declare(pyish
+    URL https://github.com/pyish-cpp/pyish-cpp/archive/<commit>.tar.gz
+    URL_HASH SHA256=<hash of that archive>)
+FetchContent_MakeAvailable(pyish)
+target_link_libraries(app PRIVATE pyish::logging)
+```
+
+When pyish is not the top-level project, it builds only its libraries: no tests, examples or
+benchmarks (so no GoogleTest of its own), static libraries (position-independent if the parent
+sets `CMAKE_POSITION_INDEPENDENT_CODE`), and it leaves `CMAKE_BUILD_TYPE` and the C++ standard to
+the parent (pyish's targets require C++20 or later of themselves and those that link them).
+These options change that:
+
+| Option | Default | |
+|---|---|---|
+| `PYISH_MODULES` | `all` | The modules to build (`logging;json`, ...); those they need are added. With `all`, `httpx` is left out if libcurl is missing. |
+| `PYISH_SHARED` | `BUILD_SHARED_LIBS` if set; else on at the top level, off in another project | Shared or static libraries. |
+| `PYISH_BUILD_TESTS` | on at the top level | Tests (and GoogleTest). |
+| `PYISH_BUILD_EXAMPLES` | on at the top level | The documents' examples, which tests run. |
+| `PYISH_BUILD_BENCHMARKS` | on at the top level | Benchmarks. |
+
+The targets are `pyish::core` (`<pyish.h>`), `pyish::asyncio`, `pyish::collections`,
+`pyish::httpx`, `pyish::itertools`, `pyish::json`, `pyish::logging`, `pyish::re`, `pyish::time`,
+`pyish::unicodedata` and `pyish::urllib`.
+
 ## Project Layout
 
 - [include/pyish.h](include/pyish.h): main public umbrella header
@@ -183,7 +217,8 @@ alike, as long as copies carry the copyright and permission notice. These parts 
 
 - `modules/json/third_party/yyjson`: [yyjson](https://github.com/ibireme/yyjson), MIT, notice in
   `yyjson.h`. Software that ships the `json` module carries that notice too.
-- `src/unicode_tables.cpp` is generated from the Unicode Character Database, which is under the
+- `src/unicode_tables.cpp` and `modules/unicodedata/src/unicodedata_tables.cpp` are generated from
+  the Unicode Character Database, which is under the
   [Unicode License v3](https://www.unicode.org/license.txt).
 - The `re` module builds [PCRE2](https://github.com/PCRE2Project/pcre2) 10.49 into
   `libpyish-re` (downloaded at configure time, not kept in this repository). PCRE2 is under the

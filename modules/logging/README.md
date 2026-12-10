@@ -4,7 +4,7 @@ Python's `logging`, with `logging.handlers.RotatingFileHandler` and `logging.con
 The names, defaults and behavior are Python's.
 
 ```cpp
-#include <pyish/logging.h>     // CMake: target_link_libraries(app PRIVATE pylogging)
+#include <pyish/logging.h>     // CMake: target_link_libraries(app PRIVATE pyish::logging)
 namespace logging = pyish::logging;
 ```
 

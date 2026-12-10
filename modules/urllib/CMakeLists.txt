@@ -1,5 +1,5 @@
 # Python's urllib.parse.
-add_library(pyurllib SHARED
+pyish_add_library(pyurllib urllib
     src/parse.cpp
 )
 
@@ -25,5 +25,4 @@ install(FILES include/pyish/urllib/parse.h
     DESTINATION include/pyish/urllib
 )
 
-add_subdirectory(tests)
-add_subdirectory(examples)
+pyish_module_extras()

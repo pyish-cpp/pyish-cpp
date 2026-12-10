@@ -4,7 +4,7 @@ Python's `json.loads` and `json.dumps` for pyish values, built on
 [yyjson](https://github.com/ibireme/yyjson).
 
 ```cpp
-#include <json.h>              // CMake: target_link_libraries(app PRIVATE json)
+#include <json.h>              // CMake: target_link_libraries(app PRIVATE pyish::json)
 ```
 
 JSON becomes ordinary pyish values and back: objects are `Dict`, arrays `List`, strings `str`,

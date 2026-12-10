@@ -1,0 +1,2 @@
+add_executable(unicodedata_benchmarks unicodedata.b.cpp)
+target_link_libraries(unicodedata_benchmarks PRIVATE pyunicodedata)

@@ -4,7 +4,7 @@ Python's `urllib.parse`: splitting and joining URLs, percent-encoding, and query
 the results and errors of CPython 3.14.
 
 ```cpp
-#include <pyish/urllib/parse.h>  // CMake: target_link_libraries(app PRIVATE pyurllib)
+#include <pyish/urllib/parse.h>  // CMake: target_link_libraries(app PRIVATE pyish::urllib)
 ```
 
 Everything is in `pyish::urllib::parse`. The code follows CPython's `Lib/urllib/parse.py`

@@ -3,7 +3,7 @@ add_executable(json_benchmarks
 )
 
 target_link_libraries(json_benchmarks PRIVATE
-    json
+    pyjson
 )
 
 add_executable(json_profile_load
@@ -11,7 +11,7 @@ add_executable(json_profile_load
 )
 
 target_link_libraries(json_profile_load PRIVATE
-    json
+    pyjson
 )
 
 add_executable(json_profile_dump
@@ -19,5 +19,5 @@ add_executable(json_profile_dump
 )
 
 target_link_libraries(json_profile_dump PRIVATE
-    json
+    pyjson
 )

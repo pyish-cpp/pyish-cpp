@@ -1,5 +1,5 @@
 add_executable(json_examples json_examples.cpp)
-target_link_libraries(json_examples PRIVATE json)
+target_link_libraries(json_examples PRIVATE pyjson)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

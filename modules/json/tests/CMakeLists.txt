@@ -3,7 +3,7 @@ add_executable(json_tests
 )
 
 target_link_libraries(json_tests PRIVATE
-    json
+    pyjson
     GTest::gtest_main
 )
 

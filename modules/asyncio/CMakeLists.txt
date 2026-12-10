@@ -1,5 +1,5 @@
 # Python's asyncio on C++20 coroutines, with its own event loop (kqueue or epoll).
-add_library(pyasyncio SHARED
+pyish_add_library(pyasyncio asyncio
     src/loop.cpp
 )
 
@@ -24,5 +24,4 @@ install(FILES include/pyish/asyncio.h include/pyish/asyncio.tpp
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-add_subdirectory(examples)
+pyish_module_extras()

@@ -31,7 +31,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(pcre2)
 
-add_library(pyre SHARED
+pyish_add_library(pyre re
     src/re.cpp
     src/translate.cpp
     src/re_tables.cpp
@@ -39,10 +39,10 @@ add_library(pyre SHARED
 
 target_link_libraries(pyre PUBLIC pyish PRIVATE pcre2-8-static)
 
-# PCRE2 marks its API visibility("default"), so hide it again at link time.
-if(APPLE)
+# PCRE2 marks its API visibility("default"), so hide it again when linking the shared library.
+if(PYISH_SHARED AND APPLE)
     target_link_options(pyre PRIVATE "LINKER:-unexported_symbol,_pcre2_*")
-elseif(UNIX)
+elseif(PYISH_SHARED AND UNIX)
     target_link_options(pyre PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
 
@@ -66,6 +66,4 @@ install(FILES include/pyish/re.h
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-add_subdirectory(examples)
-add_subdirectory(benchmarks)
+pyish_module_extras()

@@ -1,19 +1,19 @@
-add_library(itertools SHARED
+pyish_add_library(pyitertools itertools
     src/itertools.cpp
 )
 
-target_link_libraries(itertools PUBLIC pyish)
+target_link_libraries(pyitertools PUBLIC pyish)
 
-target_include_directories(itertools
+target_include_directories(pyitertools
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-set_target_properties(itertools PROPERTIES
+set_target_properties(pyitertools PROPERTIES
     OUTPUT_NAME "pyish-itertools"
 )
 
-install(TARGETS itertools
+install(TARGETS pyitertools
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
     RUNTIME DESTINATION bin
@@ -23,7 +23,4 @@ install(FILES include/itertools.h
     DESTINATION include/pyish
 )
 
-add_subdirectory(tests)
-add_subdirectory(benchmarks)
-
-add_subdirectory(examples)
+pyish_module_extras()

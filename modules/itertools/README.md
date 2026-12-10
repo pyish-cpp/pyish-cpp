@@ -3,7 +3,7 @@
 Python's `itertools` iterators for pyish values.
 
 ```cpp
-#include <itertools.h>         // CMake: target_link_libraries(app PRIVATE itertools)
+#include <itertools.h>         // CMake: target_link_libraries(app PRIVATE pyish::itertools)
 ```
 
 Each function returns an `AnyIterator`, which yields `AnyObject`s. Take items with `next()`

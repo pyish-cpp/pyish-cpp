@@ -1,4 +1,4 @@
-add_library(pycollections SHARED
+pyish_add_library(pycollections collections
     src/collections.cpp
 )
 
@@ -27,8 +27,4 @@ install(FILES include/pyish/collections/ordered_table.h
     DESTINATION include/pyish/collections
 )
 
-add_subdirectory(tests)
-
-add_subdirectory(examples)
-
-add_subdirectory(benchmarks)
+pyish_module_extras()
