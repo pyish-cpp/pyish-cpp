@@ -3,6 +3,8 @@
 #include "../third_party/yyjson/yyjson.h"
 
 #include <algorithm>
+#include <cxxabi.h>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -145,7 +147,7 @@ AnyObject from_yyjson(yyjson_val* value) {
 // document first. Output matches yyjson_mut_write with YYJSON_WRITE_NOFLAG: numbers go
 // through yyjson's own formatter, and strings use the same escaping and UTF-8 checks.
 
-constexpr char kHex[] = "0123456789ABCDEF";
+constexpr char kHex[] = "0123456789abcdef";  // Python writes \u escapes in lowercase
 
 // 0 = copy as-is, 1 = short escape (the char to put after '\'), 2 = \u00XX, 3 = non-ASCII.
 struct EscapeTable {
@@ -205,127 +207,242 @@ std::size_t utf8_sequence_length(const unsigned char* p, const unsigned char* en
     return 0;
 }
 
+// Python's name for the type of a value json cannot write (its TypeError says it).
+std::string python_type_name(const AnyObject& value) {
+    if (value.is<Tuple>()) return "tuple";
+    if (value.is<List>()) return "list";
+    if (value.is<Dict>()) return "dict";
+    if (value.is<Set>()) return "set";
+    if (value.is<FrozenSet>()) return "frozenset";
+    if (value.is<Bytes>()) return "bytes";
+    if (value.is<ByteArray>()) return "bytearray";
+    if (value.is<Range>()) return "range";
+    if (value.is<Slice>()) return "slice";
+    // Another type: its C++ name, without namespaces.
+    std::string name = value.type_name();
+    int status = 0;
+    if (char* demangled = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status)) {
+        name = demangled;
+        std::free(demangled);
+    }
+    const std::size_t colon = name.rfind("::");
+    return colon == std::string::npos ? name : name.substr(colon + 2);
+}
+
+// Writes JSON as Python's json.dumps does (Lib/json/encoder.py), into a std::string.
 class JsonWriter {
 public:
+    explicit JsonWriter(const DumpsOptions& options) : options_(options) {
+        if (options.indent) {
+            if (std::holds_alternative<int>(*options.indent)) {
+                indent_ = std::string(static_cast<std::size_t>(std::max(0, std::get<int>(*options.indent))), ' ');
+            } else {
+                indent_ = std::get<str>(*options.indent).utf8_ref();
+            }
+        }
+        if (options.separators) {
+            item_separator_ = options.separators->item.utf8_ref();
+            key_separator_ = options.separators->key.utf8_ref();
+        } else {
+            item_separator_ = indent_ ? "," : ", ";
+            key_separator_ = ": ";
+        }
+    }
+
     std::string take() {
         out_.resize(len_);
         return std::move(out_);
     }
 
-    void write(const AnyObject& value) {
+    void write(const AnyObject& value, int level) {
         if (value.is<str>()) {
             write_string(value.as<str>().utf8_ref());
-        } else if (value.is<Int>()) {
-            const Int& integer = value.as<Int>();
-            if (!integer.is_small()) {
-                const std::string digits = integer.to_string();
-                put(digits.data(), digits.size());
-                return;
-            }
-            yyjson_mut_val num;
-            yyjson_mut_set_sint(&num, integer.to_int64());
-            write_number(num);
-        } else if (value.is<Float>()) {
-            const double real = value.as<Float>().value();
-            if (!std::isfinite(real)) {
-                // As Python's json.dumps (allow_nan=True): JavaScript's names.
-                if (std::isnan(real)) put("NaN", 3);
-                else if (real > 0) put("Infinity", 8);
-                else put("-Infinity", 9);
-                return;
-            }
-            yyjson_mut_val num;
-            yyjson_mut_set_real(&num, real);
-            write_number(num);
-        } else if (value.is<Bool>()) {
-            if (value.as<Bool>().value()) {
-                put("true", 4);
-            } else {
-                put("false", 5);
-            }
         } else if (value.is<NoneType>()) {
             put("null", 4);
-        } else if (value.is<Dict>()) {
-            const Dict& dict = value.as<Dict>();
-            put('{');
-            for (std::size_t i = 0; i < dict.size(); ++i) {
-                const AnyObject& key = dict.key_at(i).value();
-                if (!key.is<str>()) {
-                    throw JSONError("json.dumps requires dict keys to be strings");
-                }
-                if (i != 0) {
-                    put(',');
-                }
-                write_string(key.as<str>().utf8_ref());
-                put(':');
-                write(dict.value_at(i));
-            }
-            put('}');
+        } else if (value.is<Bool>()) {
+            if (value.as<Bool>().value()) put("true", 4);
+            else put("false", 5);
+        } else if (value.is<Int>()) {
+            write_int(value.as<Int>());
+        } else if (value.is<Float>()) {
+            write_float(value.as<Float>());
         } else if (value.is<List>()) {
-            write_sequence(value.as<List>());
+            write_sequence(value.as<List>(), level);
         } else if (value.is<Tuple>()) {
-            write_sequence(value.as<Tuple>());
+            write_sequence(value.as<Tuple>(), level);
+        } else if (value.is<Dict>()) {
+            write_dict(value.as<Dict>(), level);
+        } else if (options_.default_) {
+            write(options_.default_(value), level);
         } else {
-            throw JSONError("json.dumps encountered a non-JSON-serializable value");
+            throw TypeError("Object of type " + python_type_name(value) + " is not JSON serializable");
         }
     }
 
 private:
+    void write_int(const Int& integer) {
+        if (!integer.is_small()) {
+            const std::string digits = integer.to_string();
+            put(digits.data(), digits.size());
+            return;
+        }
+        char buf[24];
+        const auto [end, ec] = std::to_chars(buf, buf + sizeof buf, integer.to_int64());
+        (void)ec;
+        put(buf, static_cast<std::size_t>(end - buf));
+    }
+
+    // Python's floatstr: repr, or JavaScript's names for the non-finite (ValueError without allow_nan).
+    std::string float_text(const Float& number) const {
+        const double real = number.value();
+        if (std::isfinite(real)) return number.to_string();
+        if (!options_.allow_nan) {
+            throw ValueError("Out of range float values are not JSON compliant: " + number.to_string());
+        }
+        if (std::isnan(real)) return "NaN";
+        return real > 0 ? "Infinity" : "-Infinity";
+    }
+
+    void write_float(const Float& number) {
+        const double real = number.value();
+        if (std::isfinite(real)) {
+            len_ += pyish::detail::format_finite_float(real, reserve(32));
+            return;
+        }
+        const std::string text = float_text(number);
+        put(text.data(), text.size());
+    }
+
+    void newline(int level) {
+        put('\n');
+        for (int i = 0; i < level; ++i) put(indent_->data(), indent_->size());
+    }
+
     template<typename Seq>
-    void write_sequence(const Seq& seq) {
+    void write_sequence(const Seq& seq, int level) {
+        if (seq.size() == 0) {
+            put("[]", 2);
+            return;
+        }
         put('[');
+        if (indent_) newline(level + 1);
         for (std::size_t i = 0; i < seq.size(); ++i) {
             if (i != 0) {
-                put(',');
+                put(item_separator_.data(), item_separator_.size());
+                if (indent_) newline(level + 1);
             }
-            write(seq.at(i));
+            write(seq.at(i), level + 1);
         }
+        if (indent_) newline(level);
         put(']');
     }
 
-    void write_number(const yyjson_mut_val& num) {
-        char* buf = reserve(48);  // yyjson needs at most 40 bytes for a number
-        char* end = yyjson_mut_write_number(&num, buf);
-        if (!end) {
-            throw JSONError("json.dumps failed: invalid number");
+    // A key as Python writes it: str as it is; float, bool, None and int converted; others
+    // skipped (skipkeys) or a TypeError. Returns false to skip.
+    bool write_key(const AnyObject& key) {
+        if (key.is<str>()) {
+            write_string(key.as<str>().utf8_ref());
+        } else if (key.is<Float>()) {
+            write_string(float_text(key.as<Float>()));
+        } else if (key.is<Bool>()) {
+            write_string(key.as<Bool>().value() ? "true" : "false");
+        } else if (key.is<NoneType>()) {
+            write_string("null");
+        } else if (key.is<Int>()) {
+            write_string(key.as<Int>().to_string());
+        } else if (options_.skipkeys) {
+            return false;
+        } else {
+            throw TypeError("keys must be str, int, float, bool or None, not " + python_type_name(key));
         }
-        len_ += static_cast<std::size_t>(end - buf);
+        return true;
+    }
+
+    void write_dict(const Dict& dict, int level) {
+        if (dict.size() == 0) {
+            put("{}", 2);
+            return;
+        }
+        std::vector<std::size_t> order(dict.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        if (options_.sort_keys) {
+            // As sorted(dict.items()): keys of types that do not compare raise TypeError.
+            std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                return dict.key_at(a).value().__lt__(dict.key_at(b).value());
+            });
+        }
+        put('{');
+        if (indent_) newline(level + 1);
+        bool first = true;
+        for (std::size_t i : order) {
+            const std::size_t mark = len_;
+            if (!first) {
+                put(item_separator_.data(), item_separator_.size());
+                if (indent_) newline(level + 1);
+            }
+            if (!write_key(dict.key_at(i).value())) {
+                len_ = mark;  // skipkeys: undo the separator
+                continue;
+            }
+            first = false;
+            put(key_separator_.data(), key_separator_.size());
+            write(dict.value_at(i), level + 1);
+        }
+        if (indent_) newline(level);
+        put('}');
+    }
+
+    void write_escape(std::uint32_t unit) {
+        const char escaped[6] = {'\\', 'u', kHex[(unit >> 12) & 0xF], kHex[(unit >> 8) & 0xF],
+                                 kHex[(unit >> 4) & 0xF], kHex[unit & 0xF]};
+        put(escaped, 6);
     }
 
     void write_string(const std::string& text) {
         const auto* p = reinterpret_cast<const unsigned char*>(text.data());
         const auto* end = p + text.size();
-        // Worst case every byte becomes a 6-byte \u00XX escape, plus the quotes.
-        char* out = reserve(text.size() * 6 + 2);
-        char* const start = out;
-        *out++ = '"';
+        put('"');
         while (p < end) {
-            const unsigned char c = *p;
-            const unsigned char kind = kEscape.kind[c];
-            if (kind == 0) {
-                *out++ = static_cast<char>(c);
-                ++p;
-            } else if (kind == 3) {
-                const std::size_t n = utf8_sequence_length(p, end);
-                if (n == 0) {
-                    throw JSONError("json.dumps failed: invalid utf-8 encoding in string");
+            // A run of characters written as they are.
+            const auto* run = p;
+            if (options_.ensure_ascii) {
+                while (p < end && *p >= 0x20 && *p < 0x7F && *p != '"' && *p != '\\') ++p;
+            } else {
+                while (p < end && kEscape.kind[*p] == 0) ++p;
+                while (p < end && kEscape.kind[*p] == 3) {
+                    const std::size_t n = utf8_sequence_length(p, end);
+                    if (n == 0) throw JSONError("json.dumps failed: invalid utf-8 encoding in string");
+                    p += n;
+                    while (p < end && kEscape.kind[*p] == 0) ++p;
                 }
-                std::memcpy(out, p, n);
-                out += n;
-                p += n;
-            } else if (kind == 1) {
-                *out++ = '\\';
-                *out++ = kEscape.short_form[c];
+            }
+            if (p != run) put(reinterpret_cast<const char*>(run), static_cast<std::size_t>(p - run));
+            if (p == end) break;
+            const unsigned char c = *p;
+            if (c < 0x80 && kEscape.kind[c] == 1) {
+                put('\\');
+                put(kEscape.short_form[c]);
+                ++p;
+            } else if (c < 0x80) {
+                write_escape(c);  // other control characters, and DEL when ensure_ascii
                 ++p;
             } else {
-                const char escaped[6] = {'\\', 'u', '0', '0', kHex[c >> 4], kHex[c & 0xF]};
-                std::memcpy(out, escaped, 6);
-                out += 6;
-                ++p;
+                // ensure_ascii: a non-ASCII character as \uXXXX (a surrogate pair above U+FFFF).
+                const std::size_t n = utf8_sequence_length(p, end);
+                if (n == 0) throw JSONError("json.dumps failed: invalid utf-8 encoding in string");
+                std::uint32_t cp = n == 2 ? (c & 0x1Fu) : n == 3 ? (c & 0x0Fu) : (c & 0x07u);
+                for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (p[k] & 0x3Fu);
+                if (cp >= 0x10000) {
+                    cp -= 0x10000;
+                    write_escape(0xD800 + (cp >> 10));
+                    write_escape(0xDC00 + (cp & 0x3FF));
+                } else {
+                    write_escape(cp);
+                }
+                p += n;
             }
         }
-        *out++ = '"';
-        len_ += static_cast<std::size_t>(out - start);
+        put('"');
     }
 
     // Returns a pointer to at least n writable bytes at the end of the output.
@@ -346,6 +463,10 @@ private:
         len_ += n;
     }
 
+    const DumpsOptions& options_;
+    std::optional<std::string> indent_;
+    std::string item_separator_;
+    std::string key_separator_;
     // out_ is used as raw storage: bytes [0, len_) are the output so far.
     std::string out_;
     std::size_t len_ = 0;
@@ -374,9 +495,9 @@ AnyObject loads(const char* text) {
     return loads(std::string(text ? text : ""));
 }
 
-str dumps(const AnyObject& value) {
-    JsonWriter writer;
-    writer.write(value);
+str dumps(const AnyObject& value, const DumpsOptions& options) {
+    JsonWriter writer(options);
+    writer.write(value, 0);
     return str(writer.take());
 }
 

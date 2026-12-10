@@ -86,7 +86,7 @@ int report() {
 <!-- output: docs/examples/readme_examples.cpp#overview -->
 ```text
 wrote totals.json
-{"north":120,"south":95}
+{"north": 120, "south": 95}
 ```
 
 ## str

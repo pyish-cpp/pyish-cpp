@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
 
     std::size_t total_bytes = 0;
     for (int i = 0; i < iterations; ++i) {
-        const str encoded = pyish::json::dumps(payload);
+        const str encoded = pyish::json::dumps(payload, {.separators = pyish::json::compact});
         total_bytes += encoded.utf8_ref().size();
     }
 

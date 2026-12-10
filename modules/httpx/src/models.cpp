@@ -142,22 +142,7 @@ std::optional<std::string> content_type_charset(std::string_view content_type) {
 
 std::string json_body(const AnyObject& value) {
     // httpx: json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).
-    std::function<void(const AnyObject&)> check = [&](const AnyObject& v) {
-        if (v.is<Float>()) {
-            if (!std::isfinite(v.as<Float>().value())) {
-                throw ValueError("Out of range float values are not JSON compliant: " + v.__repr__().utf8());
-            }
-        } else if (v.is<List>()) {
-            for (const AnyObject& e : v.as<List>()) check(e);
-        } else if (v.is<Tuple>()) {
-            for (const AnyObject& e : v.as<Tuple>()) check(e);
-        } else if (v.is<Dict>()) {
-            const Dict& d = v.as<Dict>();
-            for (std::size_t i = 0; i < d.size(); ++i) check(d.value_at(i));
-        }
-    };
-    check(value);
-    return json::dumps(value).utf8();
+    return json::dumps(value, {.ensure_ascii = false, .allow_nan = false, .separators = json::compact}).utf8();
 }
 
 } // namespace detail

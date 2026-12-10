@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
 
     const int iterations = parse_iterations(argc, argv, 200);
     const AnyObject payload = pyish::json::benchmark_support::make_payload();
-    const str encoded = pyish::json::dumps(payload);
+    const str encoded = pyish::json::dumps(payload, {.separators = pyish::json::compact});
 
     std::size_t checksum = 0;
     for (int i = 0; i < iterations; ++i) {
