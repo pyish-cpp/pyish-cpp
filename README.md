@@ -49,6 +49,7 @@ examples (which the tests compile, run and compare with the documents):
 | `time` | `<pyish/time.h>`, `pyish::time` | [modules/time](modules/time/README.md) |
 | `unicodedata` (normalization: NFC, NFD, NFKC, NFKD; Unicode 16.0.0) | `<pyish/unicodedata.h>`, `pyish::unicodedata` | [modules/unicodedata](modules/unicodedata/README.md) |
 | `urllib.parse` | `<pyish/urllib/parse.h>`, `pyish::urllib` | [modules/urllib](modules/urllib/README.md) |
+| `zlib` (`crc32`) | `<pyish/zlib.h>`, `pyish::zlib` | [modules/zlib](modules/zlib/README.md) |
 
 Their behavior is Python's, checked by differential tests against CPython (and httpx against
 httpx 0.29), and they are faster than CPython 3.14 on their benchmarks. Some Python features are still missing or represented as
@@ -199,7 +200,7 @@ These options change that:
 
 The targets are `pyish::core` (`<pyish.h>`), `pyish::asyncio`, `pyish::collections`,
 `pyish::httpx`, `pyish::itertools`, `pyish::json`, `pyish::logging`, `pyish::re`, `pyish::time`,
-`pyish::unicodedata` and `pyish::urllib`.
+`pyish::unicodedata`, `pyish::urllib` and `pyish::zlib`.
 
 ## Project Layout
 
