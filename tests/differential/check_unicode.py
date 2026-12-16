@@ -1,4 +1,6 @@
-"""Compare pyish's str predicates and case mappings with Python's on every code point.
+"""Compare pyish's str predicates and case mappings with Python's on every code point, and
+str's predicates that take a code point with the str methods of the
+one-character string, surrogates included.
 Usage: check_unicode.py <unicode_harness>
 
 Exact only when this Python's Unicode version is the tables' version; otherwise the test is
@@ -21,6 +23,13 @@ def expected(c):
     return "\t".join(fields)
 
 
+def expected_by_code_point(c):
+    flags = "".join("1" if f else "0" for f in (
+        c.isalpha(), c.isdecimal(), c.isdigit(), c.isnumeric(), c.islower(),
+        c.isupper(), c.istitle(), c.isspace(), c.isprintable(), c.isalnum()))
+    return f"{flags}\t{unicodedata.decimal(c, -1)}"
+
+
 def main():
     out = subprocess.run([sys.argv[1]], capture_output=True, text=True, check=True).stdout.splitlines()
     version = out[0]
@@ -29,7 +38,19 @@ def main():
               f"has {unicodedata.unidata_version}")
         return SKIP
     names = "isalpha isdecimal isdigit isnumeric islower isupper istitle isspace isprintable isidentifier".split()
+    by_code_point = [line for line in out[1:] if line.startswith("P\t")]
+    out = [line for line in out if not line.startswith("P\t")]
     mismatches = 0
+    for line in by_code_point:
+        _, cp_hex, got = line.split("\t", 2)
+        want = expected_by_code_point(chr(int(cp_hex, 16)))
+        if got != want:
+            mismatches += 1
+            if mismatches <= 10:
+                print(f"FAIL U+{int(cp_hex, 16):04X} by code point: got {got!r} want {want!r}")
+    if len(by_code_point) != 0x110000:
+        print(f"FAIL: {len(by_code_point)} code points by code point, not {0x110000}")
+        mismatches += 1
     for line in out[1:]:
         cp_hex, got = line.split("\t", 1)
         want = expected(chr(int(cp_hex, 16)))

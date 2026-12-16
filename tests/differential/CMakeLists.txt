@@ -29,6 +29,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_float.py
                 $<TARGET_FILE:differential_float_harness>)
 
+    add_executable(differential_float_parse_harness float_parse_harness.cpp)
+    target_link_libraries(differential_float_parse_harness PRIVATE pyish)
+    add_test(NAME differential_float_parse
+        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/check_float_parse.py
+                $<TARGET_FILE:differential_float_parse_harness>)
+    set_tests_properties(differential_float_parse PROPERTIES SKIP_RETURN_CODE 77)
+
     add_executable(differential_io_harness io_harness.cpp)
     target_link_libraries(differential_io_harness PRIVATE pyish)
     add_test(NAME differential_io

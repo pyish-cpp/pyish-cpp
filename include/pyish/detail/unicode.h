@@ -57,6 +57,17 @@ inline bool has(char32_t cp, std::uint16_t mask) noexcept {
     return (lookup(cp).flags & mask) != 0;
 }
 
+// The decimal digits come in runs of ten, 0 to 9 in order: each run's zero, ascending.
+extern const std::size_t decimal_zero_count;
+extern const char32_t decimal_zeros[];
+
+// The value 0-9 of a decimal digit (Numeric_Type=Decimal) of any script, or -1.
+int decimal_value_non_ascii(char32_t cp) noexcept;
+inline int decimal_value(char32_t cp) noexcept {
+    if (cp < 0x80) return cp - U'0' < 10 ? static_cast<int>(cp - U'0') : -1;
+    return decimal_value_non_ascii(cp);
+}
+
 // Whole-string case mappings, as Python's str methods, of well-formed UTF-8. Compiled into
 // the library (src/unicode.cpp).
 std::string to_upper(std::string_view utf8);

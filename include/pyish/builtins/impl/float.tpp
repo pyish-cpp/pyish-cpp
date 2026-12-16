@@ -7,19 +7,6 @@
 
 namespace pyish {
 
-namespace {
-
-inline std::string trim_float_literal(std::string s) {
-    const auto start = s.find_first_not_of(" \t\n\r");
-    if (start == std::string::npos) {
-        throw std::invalid_argument("empty float literal");
-    }
-    const auto end = s.find_last_not_of(" \t\n\r");
-    return s.substr(start, end - start + 1);
-}
-
-} // namespace
-
 namespace detail {
 
 // Python's repr(float) of a finite value, written to out (at least 32 bytes); returns its
@@ -93,19 +80,6 @@ inline std::string format_float_value(double value) {
 }
 
 } // namespace
-
-inline Float::Float(const std::string& s) {
-    parse_(s);
-}
-
-inline void Float::parse_(const std::string& s) {
-    std::string trimmed = trim_float_literal(s);
-    size_t consumed = 0;
-    value_ = std::stod(trimmed, &consumed);
-    if (consumed != trimmed.size()) {
-        throw std::invalid_argument("invalid float literal");
-    }
-}
 
 inline std::string Float::to_string() const {
     return format_float_value(value_);

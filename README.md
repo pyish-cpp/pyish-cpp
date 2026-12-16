@@ -47,7 +47,7 @@ examples (which the tests compile, run and compare with the documents):
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pyish::logging` | [modules/logging](modules/logging/README.md) |
 | `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyish::re` | [modules/re](modules/re/README.md) |
 | `time` | `<pyish/time.h>`, `pyish::time` | [modules/time](modules/time/README.md) |
-| `unicodedata` (normalization: NFC, NFD, NFKC, NFKD; Unicode 16.0.0) | `<pyish/unicodedata.h>`, `pyish::unicodedata` | [modules/unicodedata](modules/unicodedata/README.md) |
+| `unicodedata` (normalization: NFC, NFD, NFKC, NFKD; `decimal`, `digit`, `numeric`, `category`; Unicode 16.0.0) | `<pyish/unicodedata.h>`, `pyish::unicodedata` | [modules/unicodedata](modules/unicodedata/README.md) |
 | `urllib.parse` | `<pyish/urllib/parse.h>`, `pyish::urllib` | [modules/urllib](modules/urllib/README.md) |
 | `zlib` (`crc32`) | `<pyish/zlib.h>`, `pyish::zlib` | [modules/zlib](modules/zlib/README.md) |
 
@@ -167,7 +167,7 @@ ctest --output-on-failure
 
 `build/tests/benchmarks/str_benchmarks` times common `str` operations and `io_benchmarks` file reading and writing (`tests/benchmarks/python_str.py` and `python_io.py` time the same in CPython); each module's `benchmarks` directory does the same for it.
 
-The differential tests in `tests/differential` run `Int` arithmetic, `str` methods, `%` formatting and codecs, `Float`'s text form, and file reading and writing on many inputs and compare every result with CPython; `time` and `logging` have their own, in their modules' `tests`. Every example in this README, `docs/` and the modules' READMEs is compiled, run and compared with the document (`scripts/check_examples.py`). `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
+The differential tests in `tests/differential` run `Int` arithmetic, `str` methods, `%` formatting and codecs, `Float`'s text form and `Float(text)`, `str`'s predicates by code point, and file reading and writing on many inputs and compare every result with CPython; `time` and `logging` have their own, in their modules' `tests`. Every example in this README, `docs/` and the modules' READMEs is compiled, run and compared with the document (`scripts/check_examples.py`). `str` matches Python on all of them, except that `repr` always uses double quotes (a deliberate pyish convention); any new difference must be listed, with its reason, in `tests/differential/check_str.py`.
 
 ## Using pyish in another project
 

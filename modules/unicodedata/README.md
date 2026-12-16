@@ -1,7 +1,8 @@
 # unicodedata
 
-Python's `unicodedata` for normalization: `normalize`, `is_normalized`, `combining`,
-`decomposition` and `unidata_version`, with Python 3.14's data, Unicode 16.0.0.
+Python's `unicodedata` for normalization and the properties of characters: `normalize`,
+`is_normalized`, `combining`, `decomposition`, `decimal`, `digit`, `numeric`, `category` and
+`unidata_version`, with Python 3.14's data, Unicode 16.0.0.
 
 ```cpp
 #include <pyish/unicodedata.h>  // CMake: target_link_libraries(app PRIVATE pyish::unicodedata)
@@ -10,7 +11,8 @@ Python's `unicodedata` for normalization: `normalize`, `is_normalized`, `combini
 Everything is in `pyish::unicodedata`. The tables are generated from CPython 3.14's
 `unicodedata` (`scripts/gen_unicodedata_tables.py`), and `tests/check_unicodedata.py` compares
 the module with CPython on every code point (each alone, in all four forms, with
-`is_normalized`, `combining` and `decomposition`) and on 300,000 random sequences of the code
+`is_normalized`, `combining`, `decomposition`, `decimal`, `digit`, `numeric` and `category`) and
+on 300,000 random sequences of the code
 points where normalization is subtle: combining marks of many classes, Hangul jamo, singletons,
 composition exclusions, compatibility characters. Given Unicode's `NormalizationTest.txt`, it
 checks every line of that too. None differ.
@@ -88,6 +90,44 @@ try {
 ValueError: invalid normalization form
 ```
 
+## Numeric values and categories
+
+`decimal(chr)` is the value 0 to 9 of a decimal digit of any script; `digit(chr)` also knows
+superscripts, circled digits and the like; `numeric(chr)` is the value of any character that
+has one, fractions and letter numerals included, as a `double`. Each raises `ValueError` for a
+character without the value, unless a default follows. `category(chr)` is the general category.
+
+Each also takes a code point (`char32_t`) in place of a one-character `str`, for text that is
+not a `str`: then the default is required, nothing is allocated and nothing is raised, and
+`category` gives a `std::string_view`.
+
+<!-- example: examples/unicodedata_examples.cpp#values -->
+```cpp
+print(unicodedata::decimal("٣"), unicodedata::decimal("７"), unicodedata::decimal("²", -1));
+print(unicodedata::digit("²"), unicodedata::numeric("½"), unicodedata::numeric("Ⅻ"));
+print(unicodedata::category("A"), unicodedata::category("٣"), unicodedata::category(" "));
+try {
+    unicodedata::decimal("x");
+} catch (const ValueError& e) {
+    print("ValueError:", e.what());
+}
+
+// By code point, for text that is not a str: the default is required, nothing is allocated.
+std::u32string digits = U"४२";
+int number = 0;
+for (char32_t c : digits) number = number * 10 + unicodedata::decimal(c, 0);
+print(number, unicodedata::category(U'४'));
+```
+
+<!-- output: examples/unicodedata_examples.cpp#values -->
+```text
+3 7 -1
+2 0.5 12.0
+Lu Nd Zs
+ValueError: not a decimal
+42 Nd
+```
+
 ## Speed
 
 On an Apple M3 Ultra (`benchmarks/unicodedata.b.cpp` and `benchmarks/python_unicodedata.py`):
@@ -107,7 +147,9 @@ looking).
 
 ## Differences from Python
 
-- Present: `normalize`, `is_normalized`, `combining`, `decomposition` and `unidata_version`.
-  Not yet: `name`, `lookup`, `category`, `bidirectional`, `east_asian_width`, `mirrored`,
-  `numeric`, `decimal`, `digit` and `ucd_3_2_0`.
+- Present: `normalize`, `is_normalized`, `combining`, `decomposition`, `decimal`, `digit`,
+  `numeric`, `category` and `unidata_version`. Not yet: `name`, `lookup`, `bidirectional`,
+  `east_asian_width`, `mirrored` and `ucd_3_2_0`.
+- The default of `decimal`, `digit` and `numeric` has the type of the result (an `int` or a
+  `double`); in Python it may be any object, such as `None`.
 - `unidata_version` is a `std::string_view`.

@@ -3,7 +3,16 @@
 // do_swapcase). Input is well-formed UTF-8; str converts ill-formed text first.
 #include "pyish/detail/unicode.h"
 
+#include <algorithm>
+
 namespace pyish::detail::unicode {
+
+int decimal_value_non_ascii(char32_t cp) noexcept {
+    if (!has(cp, decimal)) return -1;
+    // The last run that starts at or before cp: a decimal digit is in it.
+    const char32_t* zero = std::upper_bound(decimal_zeros, decimal_zeros + decimal_zero_count, cp) - 1;
+    return static_cast<int>(cp - *zero);
+}
 
 namespace {
 

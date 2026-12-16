@@ -42,5 +42,54 @@ TEST(UnicodedataTest, Properties) {
     }
 }
 
+TEST(UnicodedataTest, NumericValues) {
+    EXPECT_EQ(ud::decimal(str("7")), 7);
+    EXPECT_EQ(ud::decimal(str("\xD9\xA3")), 3);            // ARABIC-INDIC DIGIT THREE
+    EXPECT_EQ(ud::decimal(str("\xF0\x9D\x9F\x99")), 1);    // MATHEMATICAL DOUBLE-STRUCK DIGIT ONE
+    EXPECT_EQ(ud::decimal(str("\xC2\xB2"), -1), -1);       // SUPERSCRIPT TWO: a digit, not a decimal
+    EXPECT_EQ(ud::digit(str("\xC2\xB2")), 2);
+    EXPECT_EQ(ud::numeric(str("\xC2\xBD")), 0.5);          // VULGAR FRACTION ONE HALF
+    EXPECT_EQ(ud::numeric(str("\xE2\x85\xAB")), 12.0);     // ROMAN NUMERAL TWELVE
+    EXPECT_EQ(ud::numeric(str("\xE0\xBC\xB3")), -0.5);     // TIBETAN DIGIT HALF ZERO
+    EXPECT_EQ(ud::numeric(str("x"), 1.5), 1.5);
+    EXPECT_EQ(ud::digit(str("\xC2\xBD"), 9), 9);
+    try {
+        ud::decimal(str("x"));
+        FAIL();
+    } catch (const ValueError& e) {
+        EXPECT_STREQ(e.what(), "not a decimal");
+    }
+    EXPECT_THROW(ud::digit(str("x")), ValueError);
+    EXPECT_THROW(ud::numeric(str("x")), ValueError);
+    try {
+        ud::decimal(str("12"));
+        FAIL();
+    } catch (const TypeError& e) {
+        EXPECT_STREQ(e.what(), "decimal(): argument 1 must be a unicode character, not a string of length 2");
+    }
+}
+
+TEST(UnicodedataTest, Category) {
+    EXPECT_EQ(ud::category(str("A")), str("Lu"));
+    EXPECT_EQ(ud::category(str("a")), str("Ll"));
+    EXPECT_EQ(ud::category(str("5")), str("Nd"));
+    EXPECT_EQ(ud::category(str(" ")), str("Zs"));
+    EXPECT_EQ(ud::category(str("\xCD\xB8")), str("Cn"));    // U+0378, unassigned
+    EXPECT_THROW(ud::category(str("")), TypeError);
+}
+
+TEST(UnicodedataTest, ByCodePoint) {
+    EXPECT_EQ(ud::decimal(U'7', -1), 7);
+    EXPECT_EQ(ud::decimal(U'\u0663', -1), 3);
+    EXPECT_EQ(ud::decimal(U'x', -1), -1);
+    EXPECT_EQ(ud::digit(U'\u00b2', -1), 2);
+    EXPECT_EQ(ud::numeric(U'\u00bd', -1.0), 0.5);
+    EXPECT_EQ(ud::category(U'A'), "Lu");
+    EXPECT_EQ(ud::category(U'\xd800'), "Cs");
+    EXPECT_EQ(ud::category(char32_t(0x110000)), "Cn");
+    EXPECT_EQ(ud::decimal(char32_t(0x110000), -1), -1);
+    EXPECT_EQ(ud::numeric(char32_t(0xFFFFFFFF), -1.0), -1.0);
+}
+
 } // namespace
 } // namespace pyish

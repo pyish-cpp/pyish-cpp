@@ -292,6 +292,43 @@ TEST(StrTest, IsAlphaAcceptsEveryLetterCategory) {
     EXPECT_FALSE(str("Hello World").isalpha());
 }
 
+TEST(StrTest, PredicatesByCodePoint) {
+    // tests/differential/check_unicode.py compares these with Python on every code point.
+    EXPECT_TRUE(str::isalpha(U'a'));
+    EXPECT_TRUE(str::isalpha(U'\u00e9'));
+    EXPECT_FALSE(str::isalpha(U'1'));
+    EXPECT_TRUE(str::isdecimal(U'\u0663'));   // ARABIC-INDIC DIGIT THREE
+    EXPECT_TRUE(str::isdigit(U'\u00b2'));     // SUPERSCRIPT TWO: a digit, not a decimal
+    EXPECT_FALSE(str::isdecimal(U'\u00b2'));
+    EXPECT_TRUE(str::isnumeric(U'\u00bd'));   // VULGAR FRACTION ONE HALF
+    EXPECT_FALSE(str::isdigit(U'\u00bd'));
+    EXPECT_TRUE(str::isalnum(U'\u00bd'));
+    EXPECT_TRUE(str::isspace(U'\u3000'));
+    EXPECT_TRUE(str::isspace(U'\x1f'));
+    EXPECT_FALSE(str::isspace(U'\u200b'));    // ZERO WIDTH SPACE is not whitespace
+    EXPECT_TRUE(str::isupper(U'A'));
+    EXPECT_FALSE(str::isupper(U'a'));
+    EXPECT_FALSE(str::isupper(U'\u01c5'));    // titlecase
+    EXPECT_FALSE(str::islower(U'\u01c5'));
+    EXPECT_TRUE(str::istitle(U'\u01c5'));
+    EXPECT_FALSE(str::isupper(U'\u4e2d'));    // uncased
+    EXPECT_TRUE(str::islower(U'\u00df'));
+    EXPECT_TRUE(str::isprintable(U' '));
+    EXPECT_FALSE(str::isprintable(U'\n'));
+    for (char32_t none : {char32_t(0x110000), char32_t(0xFFFFFFFF)}) {
+        EXPECT_FALSE(str::isalpha(none) || str::isspace(none) || str::isupper(none) || str::isprintable(none));
+    }
+    // The same answer as the method of the one-character string.
+    for (char32_t cp : {U'A', U'z', U'5', U' ', U'\u00c9', U'\u01c5', U'\u0663', U'\U0001d7d9'}) {
+        const str one(std::vector<code_point>{cp});
+        EXPECT_EQ(str::isalpha(cp), one.isalpha());
+        EXPECT_EQ(str::isupper(cp), one.isupper());
+        EXPECT_EQ(str::islower(cp), one.islower());
+        EXPECT_EQ(str::isdigit(cp), one.isdigit());
+        EXPECT_EQ(str::isspace(cp), one.isspace());
+    }
+}
+
 TEST(StrTest, StorageWidths) {
     // ASCII, Latin-1, BMP and astral strings are indexed at 1, 1, 2 and 4 bytes per code point.
     const str ascii("hello");

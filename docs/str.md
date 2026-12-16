@@ -55,6 +55,53 @@ Hello Wörld FINE
 True True True True
 ```
 
+The predicates also take one code point, for text that is not a `str`: `str::isalpha(cp)` is
+what `chr(cp).isalpha()` is in Python, and likewise `isdecimal`, `isdigit`, `isnumeric`,
+`isalnum`, `isspace`, `isprintable`, `isupper`, `islower` and `istitle`. They read the same
+tables, allocate nothing, and take any code point (surrogates too; a value past U+10FFFF is no
+character, so every answer is false). `isupper` is true only for an uppercase character, as
+Python's is for a one-character string: not for a titlecase letter such as `ǅ`, nor for letters
+without case.
+
+<!-- example: examples/str_examples.cpp#code_points -->
+```cpp
+// Text that is not a str, one code point at a time: nothing is allocated.
+print(str::isalpha(U'é'), str::isdigit(U'٣'), str::isspace(U'\u3000'), str::isalpha(U'3'));
+print(str::isupper(U'É'), str::isupper(U'ǅ'), str::islower(U'ß'), str::isupper(U'中'));
+```
+
+<!-- output: examples/str_examples.cpp#code_points -->
+```text
+True True True False
+True False True False
+```
+
+## Numbers from text
+
+`Float(text)` is Python's `float(text)`: whitespace of any script around the number, decimal
+digits of any script, underscores between digits, and `inf`, `infinity` and `nan` in any case.
+A number too large for a double is `inf`, as in Python. Anything else raises `ValueError` with
+Python's message: there are no hex floats, and the C locale does not matter. `text` is a `str`,
+or UTF-8 in a `std::string`, `std::string_view` or literal.
+
+<!-- example: examples/str_examples.cpp#numbers -->
+```cpp
+print(Float(str("3.25")), Float(str(" 1_000.5e-2 ")), Float(str("١٢٣")), Float(str("１２.５")));
+print(Float(str("-Infinity")), Float(str("nan")), Float(str("1" + std::string(400, '0'))));
+try {
+    Float(str("0x1p3"));
+} catch (const ValueError& e) {
+    print("ValueError:", e.what());
+}
+```
+
+<!-- output: examples/str_examples.cpp#numbers -->
+```text
+3.25 10.005 123.0 12.5
+-inf nan inf
+ValueError: could not convert string to float: '0x1p3'
+```
+
 ## Formatting
 
 `str % args` is Python's printf-style formatting, with every conversion, flag, width and

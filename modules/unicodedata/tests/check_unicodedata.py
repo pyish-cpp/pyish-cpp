@@ -5,9 +5,12 @@ Every code point (but the surrogates) alone, then random sequences of the code p
 normalization is subtle (combining marks of many classes, Hangul jamo and syllables,
 singletons, composition exclusions, compatibility characters, starters that compose with what
 follows), then, if given, the lines of Unicode's NormalizationTest.txt: all four forms,
-is_normalized for each, and combining() and decomposition() of single code points. Exits 77
+is_normalized for each, and combining() and decomposition() of single code points. Last, for
+every code point, decimal(), digit(), numeric() and category(), by code point and by str.
+Exits 77
 (skipped) if this Python's Unicode version is not the tables' (16.0.0)."""
 import random
+import struct
 import subprocess
 import sys
 import unicodedata as u
@@ -27,6 +30,18 @@ def expected(s):
     if len(s) == 1:
         out += f"|{u.combining(s)}|{u.decomposition(s)}"
     return out
+
+
+def expected_properties(c):
+    ch = chr(c)
+    numeric = u.numeric(ch, None)
+    bits = "-" if numeric is None else struct.pack(">d", numeric).hex()
+    decimal, digit = u.decimal(ch, None), u.digit(ch, None)
+    by_cp = f"{-1 if decimal is None else decimal} {-1 if digit is None else digit} {bits} {u.category(ch)}"
+    if 0xD800 <= c < 0xE000:
+        return by_cp
+    return (f"{by_cp} {'-' if decimal is None else decimal} {'-' if digit is None else digit} {bits} {u.category(ch)} "
+            f"{u.decimal(ch, -7)} {u.digit(ch, -7)}")
 
 
 def interesting():
@@ -58,7 +73,7 @@ def main():
             for column in line.split(";")[:5]:
                 seqs.append("".join(chr(int(h, 16)) for h in column.split()))
     singles = [chr(c) for c in range(0x110000) if not 0xD800 <= c < 0xE000]
-    request = "ALL\n" + "\n".join(hexs(s) for s in seqs) + "\n"
+    request = "ALL\n" + "\n".join(hexs(s) for s in seqs) + "\nPROPS\n"
     result = subprocess.run([harness], input=request, capture_output=True, text=True)
     if result.returncode:
         print(result.stderr)
@@ -72,10 +87,17 @@ def main():
             if differ <= 25:
                 print(f"{hexs(s)}\n  python: {want}\n  pyish:  {line}")
     total = len(singles) + len(seqs)
-    if len(got) - 1 != total:
-        print(f"harness printed {len(got) - 1} lines for {total} cases")
+    for c, line in zip(range(0x110000), got[total:]):
+        want = expected_properties(c)
+        if line != want:
+            differ += 1
+            if differ <= 25:
+                print(f"properties of U+{c:04X}\n  python: {want}\n  pyish:  {line}")
+    if len(got) - 1 != total + 0x110000:
+        print(f"harness printed {len(got) - 1} lines for {total + 0x110000} cases")
         differ += 1
-    print(f"{total} cases ({len(singles)} code points, {len(seqs)} sequences), {differ} differ")
+    print(f"{total} cases ({len(singles)} code points, {len(seqs)} sequences) and the properties of "
+          f"{0x110000} code points, {differ} differ")
     return 1 if differ else 0
 
 
