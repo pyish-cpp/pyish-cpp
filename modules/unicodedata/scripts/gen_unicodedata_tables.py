@@ -6,7 +6,11 @@ NFC, NFKC, NFD and NFKD, and an index into the decompositions. The decomposition
 fully decomposed (what NFD and NFKD give for the code point alone), so normalizing needs no
 recursion. Hangul syllables are left out: they are decomposed and composed by formula. The
 composition pairs are the primary composites: (a, b) -> c where c's canonical decomposition is
-a b and NFC(a b) is c."""
+a b and NFC(a b) is c.
+
+For category(), a second two-stage table of general categories. For digit() and numeric(), the
+characters that have a value and are not decimal digits (those are in the core's tables: runs
+of ten), each with its value, in code point order."""
 import unicodedata as u
 
 assert u.unidata_version == "16.0.0", u.unidata_version
@@ -161,5 +165,44 @@ print("};")
 print("extern const char* const decomposition_texts[] = {")
 for i in range(0, len(decomp_strings), 6):
     print("    " + " ".join(f'"{t}",' for t in decomp_strings[i:i + 6]))
+print("};")
+
+# General categories: an index into category_names per code point, in two stages.
+names = sorted({u.category(chr(c)) for c in range(0x110000)})
+cats = [names.index(u.category(chr(c))) for c in range(0x110000)]
+cat_blocks, cat_block_index, cat_stage1 = [], {}, []
+for start in range(0, 0x110000, BLOCK):
+    block = tuple(cats[start:start + BLOCK])
+    if block not in cat_block_index:
+        cat_block_index[block] = len(cat_blocks)
+        cat_blocks.append(block)
+    cat_stage1.append(cat_block_index[block])
+print(f"extern const char category_names[{len(names)}][3] = {{" + ", ".join(f'"{n}"' for n in names) + "};")
+emit("category_stage1", "std::uint16_t", cat_stage1)
+emit("category_stage2", "std::uint8_t", [v for b in cat_blocks for v in b], 32)
+
+# digit() and numeric() beyond the decimal digits, whose three values are the same.
+digits, numerics = [], []
+for c in range(0x110000):
+    ch = chr(c)
+    decimal, digit, numeric = u.decimal(ch, None), u.digit(ch, None), u.numeric(ch, None)
+    if decimal is not None:
+        assert digit == decimal and numeric == decimal, hex(c)
+        continue
+    if digit is not None:
+        assert numeric == digit, hex(c)
+        digits.append((c, digit))
+    if numeric is not None:
+        assert float(repr(numeric)) == numeric
+        numerics.append((c, numeric))
+print(f"extern const std::size_t digit_count = {len(digits)};")
+print("extern const digit_value digits[] = {")
+for i in range(0, len(digits), 8):
+    print("    " + " ".join(f"{{0x{c:x}, {v}}}," for c, v in digits[i:i + 8]))
+print("};")
+print(f"extern const std::size_t numeric_count = {len(numerics)};")
+print("extern const numeric_value numerics[] = {")
+for i in range(0, len(numerics), 6):
+    print("    " + " ".join(f"{{0x{c:x}, {v!r}}}," for c, v in numerics[i:i + 6]))
 print("};")
 print("\n} // namespace pyish::unicodedata::detail")

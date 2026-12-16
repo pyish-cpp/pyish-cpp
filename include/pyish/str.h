@@ -4,6 +4,7 @@
 
 #include "pyish/exceptions.h"
 #include "pyish/detail/str_index.h"
+#include "pyish/detail/unicode.h"
 #include <string>
 #include <vector>
 #include <initializer_list>
@@ -136,6 +137,34 @@ public:
     bool isupper() const;
     bool istitle() const;
     bool isspace() const;
+
+    // The predicates for one code point, without a str: str::isalpha(U'é') is what
+    // str("é").isalpha() is, for any code point (surrogates too; a value past U+10FFFF is no
+    // character, so every answer is false). Nothing is allocated.
+    static bool isalpha(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::alpha); }
+    static bool isdecimal(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::decimal); }
+    static bool isdigit(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::digit); }
+    static bool isnumeric(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::numeric); }
+    static bool isalnum(char32_t cp) noexcept {
+        return detail::unicode::has(cp, detail::unicode::alpha | detail::unicode::decimal | detail::unicode::digit |
+                                            detail::unicode::numeric);
+    }
+    static bool isspace(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::space); }
+    static bool isprintable(char32_t cp) noexcept { return detail::unicode::has(cp, detail::unicode::printable); }
+    // As Python: a character with the Uppercase property that is neither lowercase nor
+    // titlecase, so false for titlecase letters (U+01C5) and for uncased ones.
+    static bool isupper(char32_t cp) noexcept {
+        namespace u = detail::unicode;
+        return (u::lookup(cp).flags & (u::upper | u::lower | u::title)) == u::upper;
+    }
+    static bool islower(char32_t cp) noexcept {
+        namespace u = detail::unicode;
+        return (u::lookup(cp).flags & (u::upper | u::lower | u::title)) == u::lower;
+    }
+    // An uppercase or titlecase character: a one-character string is titlecased if it is either.
+    static bool istitle(char32_t cp) noexcept {
+        return detail::unicode::has(cp, detail::unicode::upper | detail::unicode::title);
+    }
     bool isprintable() const;
     bool isidentifier() const;
 

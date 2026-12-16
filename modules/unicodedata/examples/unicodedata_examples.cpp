@@ -45,6 +45,25 @@ void properties() {
     // [end]
 }
 
+void values() {
+    // [example: values]
+    print(unicodedata::decimal("٣"), unicodedata::decimal("７"), unicodedata::decimal("²", -1));
+    print(unicodedata::digit("²"), unicodedata::numeric("½"), unicodedata::numeric("Ⅻ"));
+    print(unicodedata::category("A"), unicodedata::category("٣"), unicodedata::category(" "));
+    try {
+        unicodedata::decimal("x");
+    } catch (const ValueError& e) {
+        print("ValueError:", e.what());
+    }
+
+    // By code point, for text that is not a str: the default is required, nothing is allocated.
+    std::u32string digits = U"४२";
+    int number = 0;
+    for (char32_t c : digits) number = number * 10 + unicodedata::decimal(c, 0);
+    print(number, unicodedata::category(U'४'));
+    // [end]
+}
+
 void section(const char* name, void (*example)()) {
     print(str("== ") + str(name) + str(" =="));
     example();
@@ -56,5 +75,6 @@ int main() {
     section("normalizing", normalizing);
     section("checking", checking);
     section("properties", properties);
+    section("values", values);
     return 0;
 }

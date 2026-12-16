@@ -3,7 +3,9 @@
 // capitalize<TAB>swapcase". flags is 0/1 for isalpha, isdecimal, isdigit, isnumeric, islower,
 // isupper, istitle, isspace, isprintable, isidentifier; a mapping is "=" when it leaves the
 // character unchanged, else its UTF-8 in hex. The first line is the tables' Unicode version.
-// check_unicode.py computes the same with Python.
+// Then, for every code point (the surrogates too), str's predicates that take a
+// code point: "P<TAB>cp<TAB>flags<TAB>decimal value", flags in the order above but
+// with isalnum in the place of isidentifier. check_unicode.py computes the same with Python.
 #include <pyish.h>
 
 #include <cstdio>
@@ -40,6 +42,13 @@ int main() {
         put_mapping(s, s.capitalize());
         put_mapping(s, s.swapcase());
         std::fputc('\n', stdout);
+    }
+    for (char32_t cp = 0; cp < 0x110000; ++cp) {
+        const bool flags[] = {str::isalpha(cp), str::isdecimal(cp), str::isdigit(cp), str::isnumeric(cp), str::islower(cp),
+            str::isupper(cp), str::istitle(cp), str::isspace(cp), str::isprintable(cp), str::isalnum(cp)};
+        std::printf("P\t%x\t", static_cast<unsigned>(cp));
+        for (bool f : flags) std::fputc(f ? '1' : '0', stdout);
+        std::printf("\t%d\n", pyish::detail::unicode::decimal_value(cp));
     }
     return 0;
 }

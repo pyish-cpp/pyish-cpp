@@ -23,6 +23,26 @@ void unicode_text() {
     // [end]
 }
 
+void code_points() {
+    // [example: code_points]
+    // Text that is not a str, one code point at a time: nothing is allocated.
+    print(str::isalpha(U'é'), str::isdigit(U'٣'), str::isspace(U'\u3000'), str::isalpha(U'3'));
+    print(str::isupper(U'É'), str::isupper(U'ǅ'), str::islower(U'ß'), str::isupper(U'中'));
+    // [end]
+}
+
+void numbers() {
+    // [example: numbers]
+    print(Float(str("3.25")), Float(str(" 1_000.5e-2 ")), Float(str("١٢٣")), Float(str("１２.５")));
+    print(Float(str("-Infinity")), Float(str("nan")), Float(str("1" + std::string(400, '0'))));
+    try {
+        Float(str("0x1p3"));
+    } catch (const ValueError& e) {
+        print("ValueError:", e.what());
+    }
+    // [end]
+}
+
 void formatting() {
     // [example: formatting]
     print(str("%s: %d rows in %.2f s (%x)") % Tuple{"load", 12345, 0.123456, 255});
@@ -59,6 +79,8 @@ void section(const char* name, void (*example)()) {
 int main() {
     section("basics", basics);
     section("unicode", unicode_text);
+    section("code_points", code_points);
+    section("numbers", numbers);
     section("formatting", formatting);
     section("bytes", bytes);
     return 0;

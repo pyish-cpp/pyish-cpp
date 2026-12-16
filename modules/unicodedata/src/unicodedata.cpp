@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace pyish::unicodedata {
@@ -268,10 +269,10 @@ void normalize_into(Form form, std::string_view text, std::string& out) {
     }
 }
 
-std::uint32_t only_character(const str& chr, const char* function) {
+std::uint32_t only_character(const str& chr, const char* function, const char* argument = "argument") {
     const std::size_t n = chr.length();
     if (n != 1) {
-        throw TypeError(std::string(function) + "(): argument must be a unicode character, not a string of length " +
+        throw TypeError(std::string(function) + "(): " + argument + " must be a unicode character, not a string of length " +
                         std::to_string(n));
     }
     return chr.char_at(0);
@@ -344,6 +345,62 @@ str decomposition(const str& chr) {
     const detail::record& r = lookup(cp);
     if (!r.decomposition) return str();
     return str(detail::decomposition_texts[detail::decompositions[r.decomposition].text]);
+}
+
+int digit(char32_t cp, int default_) noexcept {
+    if (const int value = pyish::detail::unicode::decimal_value(cp); value >= 0) return value;
+    const detail::digit_value* end = detail::digits + detail::digit_count;
+    const detail::digit_value* at = std::lower_bound(
+        detail::digits, end, cp, [](const detail::digit_value& d, char32_t c) { return d.cp < c; });
+    return at != end && at->cp == cp ? at->value : default_;
+}
+
+double numeric(char32_t cp, double default_) noexcept {
+    if (const int value = pyish::detail::unicode::decimal_value(cp); value >= 0) return value;
+    const detail::numeric_value* end = detail::numerics + detail::numeric_count;
+    const detail::numeric_value* at = std::lower_bound(
+        detail::numerics, end, cp, [](const detail::numeric_value& d, char32_t c) { return d.cp < c; });
+    return at != end && at->cp == cp ? at->value : default_;
+}
+
+std::string_view category(char32_t cp) noexcept {
+    if (cp >= 0x110000) return "Cn";
+    return std::string_view(detail::category_names[detail::category_index(cp)], 2);
+}
+
+int decimal(const str& chr, int default_) {
+    return decimal(static_cast<char32_t>(only_character(chr, "decimal", "argument 1")), default_);
+}
+
+int decimal(const str& chr) {
+    const int value = decimal(chr, -1);
+    if (value < 0) throw ValueError("not a decimal");
+    return value;
+}
+
+int digit(const str& chr, int default_) {
+    return digit(static_cast<char32_t>(only_character(chr, "digit", "argument 1")), default_);
+}
+
+int digit(const str& chr) {
+    const int value = digit(chr, -1);
+    if (value < 0) throw ValueError("not a digit");
+    return value;
+}
+
+double numeric(const str& chr, double default_) {
+    return numeric(static_cast<char32_t>(only_character(chr, "numeric", "argument 1")), default_);
+}
+
+double numeric(const str& chr) {
+    // No character's value is NaN, so NaN as the default tells "none" apart.
+    const double value = numeric(chr, std::numeric_limits<double>::quiet_NaN());
+    if (value != value) throw ValueError("not a numeric character");
+    return value;
+}
+
+str category(const str& chr) {
+    return str(category(static_cast<char32_t>(only_character(chr, "category"))));
 }
 
 } // namespace pyish::unicodedata

@@ -1,4 +1,5 @@
 #include "pyish/builtins/float.h"
+#include <clocale>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
@@ -20,9 +21,39 @@ TEST(FloatTest, ParseFromString) {
 }
 
 TEST(FloatTest, ParseInvalid) {
-    EXPECT_THROW(Float(""), std::invalid_argument);
-    EXPECT_THROW(Float("   "), std::invalid_argument);
-    EXPECT_THROW(Float("12.3x"), std::invalid_argument);
+    EXPECT_THROW(Float(""), ValueError);
+    EXPECT_THROW(Float("   "), ValueError);
+    EXPECT_THROW(Float("0x10"), ValueError);  // no hex floats, as Python
+    try {
+        Float("12.3x");
+        FAIL();
+    } catch (const ValueError& e) {
+        EXPECT_STREQ(e.what(), "could not convert string to float: '12.3x'");
+    }
+}
+
+TEST(FloatTest, ParseAsPython) {
+    EXPECT_EQ(Float(str("\xD9\xA1\xD9\xA2\xD9\xA3")).value(), 123.0);          // Arabic-Indic digits
+    EXPECT_EQ(Float(str("\xEF\xBC\x91\xEF\xBC\x92.\xEF\xBC\x95")).value(), 12.5);  // fullwidth
+    EXPECT_EQ(Float(str("\xE2\x80\x83 1_000.5 \xC2\xA0")).value(), 1000.5);     // EM SPACE, NO-BREAK SPACE
+    EXPECT_EQ(Float("-InFiNiTy").value(), -std::numeric_limits<double>::infinity());
+    EXPECT_TRUE(std::isnan(Float("NaN").value()));
+    EXPECT_EQ(Float(std::string("1") + std::string(400, '0')).value(), std::numeric_limits<double>::infinity());
+    EXPECT_EQ(Float("1e-400").value(), 0.0);
+    EXPECT_EQ(Float(std::string_view("2.5e3")).value(), 2500.0);
+    EXPECT_THROW(Float("1__0"), ValueError);
+    EXPECT_THROW(Float("1_"), ValueError);
+    EXPECT_THROW(Float(str("\xE2\x88\x92" "1")), ValueError);  // MINUS SIGN is not a sign
+}
+
+TEST(FloatTest, ParseIgnoresTheLocale) {
+    const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+    for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", "de_DE"}) {
+        if (!std::setlocale(LC_NUMERIC, name)) continue;
+        EXPECT_EQ(Float("1.5").value(), 1.5) << name;
+        EXPECT_THROW(Float("1,5"), ValueError) << name;
+    }
+    std::setlocale(LC_NUMERIC, before.c_str());
 }
 
 TEST(FloatTest, Arithmetic) {
