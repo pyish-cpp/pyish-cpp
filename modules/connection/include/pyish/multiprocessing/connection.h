@@ -49,6 +49,14 @@ private:
 };
 
 namespace connection {
+class Connection;
+}
+namespace reduction {  // <pyish/multiprocessing/reduction.h>
+void send_handle(connection::Connection& conn, int handle, std::optional<int> destination_pid);
+int recv_handle(connection::Connection& conn);
+}
+
+namespace connection {
 
 class Connection {
 public:
@@ -108,6 +116,8 @@ private:
     struct state;
     class lease;
     friend std::vector<Connection*> wait(const std::vector<Connection*>&, std::optional<double>);
+    friend void reduction::send_handle(Connection&, int, std::optional<int>);
+    friend int reduction::recv_handle(Connection&);
     std::unique_ptr<state> state_;
 };
 

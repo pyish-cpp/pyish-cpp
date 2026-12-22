@@ -45,7 +45,8 @@ examples (which the tests compile, run and compare with the documents):
 | `itertools` | `<itertools.h>`, `pyish::itertools` | [modules/itertools](modules/itertools/README.md) |
 | `json` | `<json.h>`, `pyish::json` | [modules/json](modules/json/README.md) |
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pyish::logging` | [modules/logging](modules/logging/README.md) |
-| `multiprocessing.connection` (`Pipe`, `Connection`, `wait`) | `<pyish/multiprocessing/connection.h>`, `pyish::connection` | [modules/connection](modules/connection/README.md) |
+| `multiprocessing.connection` (`Pipe`, `Connection`, `wait`; `reduction`'s `send_handle`, `recv_handle`) | `<pyish/multiprocessing/connection.h>`, `pyish::connection` | [modules/connection](modules/connection/README.md) |
+| `multiprocessing.shared_memory` (`SharedMemory`) | `<pyish/multiprocessing/shared_memory.h>`, `pyish::shared_memory` | [modules/shared_memory](modules/shared_memory/README.md) |
 | `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyish::re` | [modules/re](modules/re/README.md) |
 | `subprocess` (`Popen`) | `<pyish/subprocess.h>`, `pyish::subprocess` | [modules/subprocess](modules/subprocess/README.md) |
 | `time` | `<pyish/time.h>`, `pyish::time` | [modules/time](modules/time/README.md) |
@@ -202,8 +203,8 @@ These options change that:
 
 The targets are `pyish::core` (`<pyish.h>`), `pyish::asyncio`, `pyish::collections`,
 `pyish::connection`, `pyish::httpx`, `pyish::itertools`, `pyish::json`, `pyish::logging`,
-`pyish::re`, `pyish::subprocess`, `pyish::time`, `pyish::unicodedata`, `pyish::urllib` and
-`pyish::zlib`.
+`pyish::re`, `pyish::shared_memory`, `pyish::subprocess`, `pyish::time`, `pyish::unicodedata`,
+`pyish::urllib` and `pyish::zlib`.
 
 ## Project Layout
 

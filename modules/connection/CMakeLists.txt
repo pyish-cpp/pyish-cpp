@@ -20,7 +20,7 @@ install(TARGETS pyconnection
     RUNTIME DESTINATION bin
 )
 
-install(FILES include/pyish/multiprocessing/connection.h
+install(FILES include/pyish/multiprocessing/connection.h include/pyish/multiprocessing/reduction.h
     DESTINATION include/pyish/multiprocessing
 )
 

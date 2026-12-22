@@ -156,6 +156,17 @@ b'result'
 gone: True
 ```
 
+## Passing a descriptor
+
+`send_handle` and `recv_handle`, of `<pyish/multiprocessing/reduction.h>`
+(`pyish::multiprocessing::reduction`), give another process an open file descriptor: a file, a
+socket, or [shared memory](../shared_memory/README.md#a-block-without-a-name), which has an
+example. The receiver owns the descriptor it gets, and closes it.
+
+The receiver acknowledges the descriptor, as in Python 3.14, and `send_handle` waits for that. So
+send one when the peer is about to call `recv_handle`, is sending nothing itself, and no thread
+here is waiting to receive on the same connection.
+
 ## Threads
 
 A `Connection` may be used from many threads. One can send while another receives, and messages
@@ -173,6 +184,7 @@ receives, both wait for ever, as in Python.
 - A `Connection` made from a descriptor makes it close-on-exec, so that this process's children
   do not hold the connection open.
 - `poll(None)` is `poll(std::nullopt)`.
+- `send_handle` raises `EOFError` if the peer goes without acknowledging; Python, `RuntimeError`.
 - A negative length other than -1, which Python never sends, is an `OSError` ("bad message
   length"); Python takes it for an empty message.
 - On macOS, `Pipe()` asks for socket buffers of 256 KiB instead of the system's 8 KiB, so large
