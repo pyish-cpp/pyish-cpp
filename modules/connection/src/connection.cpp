@@ -4,12 +4,14 @@
 // A message is its length as a big-endian int32, then its bytes; one over 0x7fffffff bytes has
 // the length -1 and then the real one as a big-endian uint64.
 #include <pyish/multiprocessing/connection.h>
+#include <pyish/multiprocessing/reduction.h>
 
 #include <pyish/detail/os.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstring>
 #include <mutex>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -293,6 +295,109 @@ std::vector<Connection*> wait(const std::vector<Connection*>& object_list, std::
 }
 
 } // namespace connection
+
+// A descriptor travels with a byte that says how many there are, and is answered by 'A'.
+namespace reduction {
+
+using connection::Connection;
+
+void send_handle(Connection& conn, int handle, std::optional<int>) {
+    if (handle < 0) throw ValueError("invalid handle");
+    const std::scoped_lock lock(conn.state_->sending, conn.state_->receiving);
+    const Connection::lease open(conn);
+    open.check_writable();
+    open.check_readable();
+    const int fd = conn.state_->fd;
+
+    char count = 1;
+    iovec part{&count, 1};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+    msghdr message{};
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof control;
+    cmsghdr* const header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(sizeof(int));
+    std::memcpy(CMSG_DATA(header), &handle, sizeof handle);
+#if defined(__APPLE__)
+    constexpr int flags = 0;  // no SIGPIPE: the Connection saw to that
+#else
+    constexpr int flags = MSG_NOSIGNAL;
+#endif
+    while (::sendmsg(fd, &message, flags) < 0) {
+        if (errno != EINTR) os::raise_os_error(errno);
+    }
+
+    std::uint8_t answer = 0;
+    connection::read_all(fd, &answer, 1);
+    if (answer != 'A') throw RuntimeError("did not receive acknowledgement of fd");
+}
+
+int recv_handle(Connection& conn) {
+    const std::lock_guard lock(conn.state_->receiving);
+    const Connection::lease open(conn);
+    open.check_readable();
+    open.check_writable();
+    const int fd = conn.state_->fd;
+
+    char count = 0;
+    iovec part{&count, 1};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+    msghdr message{};
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof control;
+#if defined(__APPLE__)
+    constexpr int flags = 0;
+#else
+    constexpr int flags = MSG_CMSG_CLOEXEC;
+#endif
+    ssize_t got;
+    while ((got = ::recvmsg(fd, &message, flags)) < 0) {
+        if (errno != EINTR) os::raise_os_error(errno);
+    }
+    if (got == 0) throw EOFError();
+
+    // There may be room for more than one, by the padding: any but a single one are closed.
+    std::vector<int> received;
+    int items = 0;
+    for (cmsghdr* header = CMSG_FIRSTHDR(&message); header; header = CMSG_NXTHDR(&message, header)) {
+        ++items;
+        if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS) continue;
+        const std::size_t size = header->cmsg_len - CMSG_LEN(0);
+        for (std::size_t at = 0; at + sizeof(int) <= size; at += sizeof(int)) {
+            int one;
+            std::memcpy(&one, CMSG_DATA(header) + at, sizeof one);
+            received.push_back(one);
+        }
+    }
+    struct closer {
+        std::vector<int>& fds;
+        ~closer() {
+            for (const int one : fds) ::close(one);
+        }
+    } closing{received};
+
+    {
+        const std::lock_guard sending(conn.state_->sending);
+        iovec answer{const_cast<char*>("A"), 1};
+        while (connection::write_parts(fd, true, &answer, 1) < 0) {
+            if (errno != EINTR) os::raise_os_error(errno);
+        }
+    }
+    if (items != 1) throw RuntimeError("received " + std::to_string(items) + " items of ancdata");
+    if (received.size() != 1 || count != 1) throw RuntimeError("Invalid data received");
+    os::set_cloexec(received[0]);
+    const int handle = received[0];
+    received.clear();
+    return handle;
+}
+
+} // namespace reduction
 
 std::pair<connection::Connection, connection::Connection> Pipe(bool duplex) {
     using connection::Connection;

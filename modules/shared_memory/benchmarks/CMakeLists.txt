@@ -1,0 +1,2 @@
+add_executable(shared_memory_benchmarks shared_memory.b.cpp)
+target_link_libraries(shared_memory_benchmarks PRIVATE pyshared_memory)
