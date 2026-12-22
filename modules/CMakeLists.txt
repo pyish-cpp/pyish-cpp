@@ -1,6 +1,6 @@
 # The modules PYISH_MODULES asks for (all by default), with the modules they need.
 set(pyish_all_modules collections itertools json time logging re unicodedata urllib zlib asyncio httpx
-    subprocess connection shared_memory)
+    subprocess connection shared_memory concurrent_futures)
 set(pyish_needs_logging time)
 set(pyish_needs_httpx asyncio urllib json)
 

@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -126,6 +127,42 @@ private:
 // takes.
 std::vector<Connection*> wait(const std::vector<Connection*>& object_list,
     std::optional<double> timeout = std::nullopt);
+
+// Waits for connections at a Unix socket (AF_UNIX), a file named by its path:
+//
+//     Listener listener("/tmp/engine/status");
+//     Connection conn = listener.accept();
+//
+// Only this user's processes can connect (the file's mode is 0600; os.chmod after to let
+// others). Any thread may call accept() and close().
+class Listener {
+public:
+    // Makes the file, which must not exist (else OSError, "Address already in use": one left by
+    // a process that was killed has to be removed first). Without an address, it is in a new
+    // temporary directory. backlog is how many may be waiting to be accepted.
+    explicit Listener(std::optional<std::string> address = std::nullopt, int backlog = 1);
+    Listener(Listener&& other) noexcept;
+    Listener& operator=(Listener&& other) noexcept;
+    ~Listener();  // closes it
+
+    // The next connection, waiting for it. OSError ("listener is closed") once it is closed,
+    // also for a thread that is waiting here when it is.
+    Connection accept();
+    // Stops listening, and removes the file.
+    void close() noexcept;
+    [[nodiscard]] const std::string& address() const noexcept;
+
+    Listener& __enter__() noexcept { return *this; }
+    void __exit__() noexcept { close(); }
+
+private:
+    struct state;
+    std::shared_ptr<state> state_;
+};
+
+// Connects to a Listener, here or in another process (a Python one too, without an authkey).
+// FileNotFoundError if there is no such file, ConnectionRefusedError if nobody listens there.
+Connection Client(const std::string& address);
 
 } // namespace connection
 
