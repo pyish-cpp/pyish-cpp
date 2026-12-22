@@ -1,10 +1,11 @@
 # The pyish core: mostly header-only, plus the Unicode tables and the code that reads them,
-# float(str), and io (files, print, input), compiled once here instead of in every file that
-# includes pyish.h.
+# float(str), io (files, print, input) and the OS helpers it shares with modules, compiled once
+# here instead of in every file that includes pyish.h.
 pyish_add_library(pyish core
     unicode.cpp
     unicode_tables.cpp
     io.cpp
+    os.cpp
     float_parse.cpp
     str_format.cpp
 )

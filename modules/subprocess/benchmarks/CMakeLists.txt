@@ -1,0 +1,2 @@
+add_executable(subprocess_benchmarks subprocess.b.cpp)
+target_link_libraries(subprocess_benchmarks PRIVATE pysubprocess)
