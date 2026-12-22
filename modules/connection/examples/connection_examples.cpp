@@ -3,6 +3,7 @@
 #include <pyish/multiprocessing/connection.h>
 #include <pyish/subprocess.h>
 
+#include <thread>
 #include <vector>
 
 using namespace pyish;
@@ -95,6 +96,30 @@ void into() {
     // [end]
 }
 
+void status() {
+    // [example: listener]
+    multiprocessing::connection::Listener listener;  // or Listener("/tmp/engine/status")
+    std::thread server([&] {
+        try {
+            for (;;) {
+                auto conn = listener.accept();
+                conn.recv_bytes();
+                conn.send_bytes("4 helpers, 1 busy");
+            }
+        } catch (const OSError& e) {
+            print(e.what());
+        }
+    });
+
+    auto conn = multiprocessing::connection::Client(listener.address());  // in any process
+    conn.send_bytes("status");
+    print(conn.recv_bytes());
+
+    listener.close();  // ends the wait in accept(), and removes the file
+    server.join();
+    // [end]
+}
+
 void section(const char* name, void (*example)()) {
     print(str("== ") + str(name) + str(" =="));
     example();
@@ -109,5 +134,6 @@ int main(int argc, char** argv) {
     section("parent", parent);
     section("wait", several);
     section("into", into);
+    section("listener", status);
     return 0;
 }

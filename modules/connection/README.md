@@ -7,8 +7,8 @@ a socket.
 #include <pyish/multiprocessing/connection.h>  // CMake: target_link_libraries(app PRIVATE pyish::connection)
 ```
 
-`Pipe` and `BufferTooShort` are in `pyish::multiprocessing`; `Connection` and `wait` in
-`pyish::multiprocessing::connection`. The bytes on the wire are Python's, so either end may be a
+`Pipe` and `BufferTooShort` are in `pyish::multiprocessing`; `Connection`, `wait`, `Listener` and
+`Client` in `pyish::multiprocessing::connection`. The bytes on the wire are Python's, so either end may be a
 Python process.
 
 ## Messages
@@ -156,6 +156,49 @@ b'result'
 gone: True
 ```
 
+## Listening for connections
+
+A `Listener` waits at a Unix socket, which is a file, and `Client` connects to it from any
+process of the same user. The other end may be Python's `Client` or `Listener` (without an
+`authkey`).
+
+<!-- example: examples/connection_examples.cpp#listener -->
+```cpp
+multiprocessing::connection::Listener listener;  // or Listener("/tmp/engine/status")
+std::thread server([&] {
+    try {
+        for (;;) {
+            auto conn = listener.accept();
+            conn.recv_bytes();
+            conn.send_bytes("4 helpers, 1 busy");
+        }
+    } catch (const OSError& e) {
+        print(e.what());
+    }
+});
+
+auto conn = multiprocessing::connection::Client(listener.address());  // in any process
+conn.send_bytes("status");
+print(conn.recv_bytes());
+
+listener.close();  // ends the wait in accept(), and removes the file
+server.join();
+```
+
+<!-- output: examples/connection_examples.cpp#listener -->
+```text
+b'4 helpers, 1 busy'
+listener is closed
+```
+
+A server that handles one connection at a time, as this one, waits for each client to send: give
+`conn.poll` a timeout, or each connection a thread.
+
+The file must not be there yet: one left by a process that was killed makes the next `Listener`
+raise `OSError` ("Address already in use"), as in Python, so remove it first if you know that
+process is gone. The second argument, `backlog`, is how many clients may wait to be accepted (1,
+as in Python). On macOS those beyond it are refused, so a server with many clients wants more.
+
 ## Passing a descriptor
 
 `send_handle` and `recv_handle`, of `<pyish/multiprocessing/reduction.h>`
@@ -177,7 +220,12 @@ receives, both wait for ever, as in Python.
 ## Differences from Python
 
 - Present: `Pipe`, `Connection` with all of its methods for bytes, `wait`, `BufferTooShort`,
-  `ProcessError`. Not yet: `Listener` and `Client`. There is no `send` or `recv`, which pickle.
+  `ProcessError`, and `Listener` and `Client` for Unix sockets (`AF_UNIX`) with a path. Not yet:
+  `authkey`, TCP (`AF_INET`, which is Python's default), and Linux's abstract addresses.
+  There is no `send` or `recv`, which pickle.
+- A `Listener`'s file has the mode 0600, so only the same user can connect; Python's has what the
+  umask leaves. `close()` ends a wait in `accept()`, which Python's does not, and removes the file
+  only if it is still the one this `Listener` made.
 - `wait` takes `Connection`s only (Python's also takes sockets and process sentinels), and gives
   them in the order they were given.
 - Python's `Connection` has no locks: messages sent from several threads can mix there.
@@ -187,7 +235,7 @@ receives, both wait for ever, as in Python.
 - `send_handle` raises `EOFError` if the peer goes without acknowledging; Python, `RuntimeError`.
 - A negative length other than -1, which Python never sends, is an `OSError` ("bad message
   length"); Python takes it for an empty message.
-- On macOS, `Pipe()` asks for socket buffers of 256 KiB instead of the system's 8 KiB, so large
+- On macOS, `Pipe()`, `accept()` and `Client()` ask for socket buffers of 256 KiB instead of the system's 8 KiB, so large
   messages are faster, and more can be sent before the peer receives.
 
 The Linux code has been compiled for x86-64 and arm64, but not yet run.
@@ -195,7 +243,8 @@ The Linux code has been compiled for x86-64 and arm64, but not yet run.
 ## Tests and speed
 
 `tests/check_connection.py` has Python send 882 messages, of 0 bytes to 64 MiB, to pyish and
-back, and compares what the two raise on 33 streams that are cut short or malformed.
+back, compares what the two raise on 33 streams that are cut short or malformed, and connects
+each one's `Client` to the other's `Listener`.
 
 On an Apple M3 Ultra, a message to another process and back (`benchmarks/connection.b.cpp` and
 `benchmarks/python_connection.py`, medians):

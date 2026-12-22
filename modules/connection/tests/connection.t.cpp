@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -20,7 +21,9 @@ namespace {
 
 using multiprocessing::BufferTooShort;
 using multiprocessing::Pipe;
+using multiprocessing::connection::Client;
 using multiprocessing::connection::Connection;
+using multiprocessing::connection::Listener;
 using multiprocessing::connection::wait;
 
 std::string program;  // this test program, which is also its helper
@@ -211,6 +214,80 @@ TEST(ConnectionTest, CloseWhileAnotherThreadReceives) {
         receiver.join();
         EXPECT_FALSE(failed);
     }
+}
+
+bool exists(const std::string& path) {
+    struct stat info;
+    return ::lstat(path.c_str(), &info) == 0;
+}
+
+TEST(ListenerTest, ManyClientsAndThreads) {
+    Listener listener(std::nullopt, 64);
+    std::vector<std::thread> threads;
+    std::atomic<int> closed = 0;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&] {
+            try {
+                for (;;) {
+                    Connection conn = listener.accept();
+                    conn.send_bytes(conn.recv_bytes());
+                }
+            } catch (const OSError& e) {
+                if (std::string(e.what()) == "listener is closed") ++closed;
+            }
+        });
+    }
+    std::atomic<int> good = 0;
+    std::vector<std::thread> clients;
+    for (int t = 0; t < 8; ++t) {
+        clients.emplace_back([&, t] {
+            for (int i = 0; i < 100; ++i) {
+                Connection conn = Client(listener.address());
+                const std::string message = std::to_string(t * 1000 + i);
+                conn.send_bytes(message);
+                if (text(conn.recv_bytes()) == message) ++good;
+            }
+        });
+    }
+    for (auto& t : clients) t.join();
+    EXPECT_EQ(good, 800);
+    listener.close();  // wakes the threads in accept()
+    for (auto& t : threads) t.join();
+    EXPECT_EQ(closed, 4);
+    EXPECT_FALSE(exists(listener.address()));
+    EXPECT_FALSE(exists(listener.address().substr(0, listener.address().rfind('/'))));  // its directory
+    expect_raises<OSError>("listener is closed", [&] { listener.accept(); });
+    EXPECT_THROW(Client(listener.address()), FileNotFoundError);
+}
+
+TEST(ListenerTest, RemovesOnlyItsOwnFile) {
+    const std::string path = "/tmp/pyish_listener_" + std::to_string(::getpid());
+    std::optional<Listener> first(std::in_place, path);
+    EXPECT_THROW(Listener{path}, OSError);
+    EXPECT_TRUE(exists(path));  // the one that failed left it
+    ::unlink(path.c_str());
+    Listener second(path);
+    first.reset();
+    EXPECT_TRUE(exists(path));
+    Listener moved = std::move(second);
+    EXPECT_TRUE(exists(path));
+    moved = Listener();
+    EXPECT_FALSE(exists(path));
+    EXPECT_THROW(Listener("/no/such/directory/socket"), FileNotFoundError);
+    EXPECT_THROW(Listener(""), ValueError);
+}
+
+TEST(ListenerTest, ConnectionsOutliveIt) {
+    std::optional<Listener> listener(std::in_place);
+    Connection client = Client(listener->address());
+    Connection server = listener->accept();
+    listener.reset();
+    client.send_bytes(std::string(1000, 'x'));
+    EXPECT_EQ(server.recv_bytes().size(), 1000u);
+    EXPECT_NE(::fcntl(server.fileno(), F_GETFD) & FD_CLOEXEC, 0);
+    EXPECT_EQ(::fcntl(server.fileno(), F_GETFL) & O_NONBLOCK, 0);
+    client.close();
+    EXPECT_THROW(server.recv_bytes(), EOFError);
 }
 
 #ifdef PYISH_TEST_SUBPROCESS

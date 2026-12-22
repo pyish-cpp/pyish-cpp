@@ -11,10 +11,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace pyish::multiprocessing {
@@ -67,6 +70,55 @@ void read_all(int fd, std::uint8_t* out, std::size_t size) {
         }
         done += static_cast<std::size_t>(n);
     }
+}
+
+// macOS gives a Unix socket buffers of 8 KiB, at which a large message takes a wakeup of each
+// side for every 8 KiB. Linux's default is over 200 KiB.
+void enlarge_buffers(int fd) noexcept {
+#if defined(__APPLE__)
+    const int size = 256 * 1024;
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
+#else
+    static_cast<void>(fd);
+#endif
+}
+
+class descriptor {
+public:
+    explicit descriptor(int fd = -1) noexcept : fd_(fd) {}
+    descriptor(const descriptor&) = delete;
+    descriptor& operator=(const descriptor&) = delete;
+    ~descriptor() { reset(); }
+    [[nodiscard]] int get() const noexcept { return fd_; }
+    int release() noexcept { return std::exchange(fd_, -1); }
+    void reset(int fd = -1) noexcept {
+        if (fd_ >= 0) ::close(fd_);
+        fd_ = fd;
+    }
+
+private:
+    int fd_;
+};
+
+int unix_socket() {
+#if defined(__APPLE__)
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0) os::set_cloexec(fd);
+#else
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#endif
+    if (fd < 0) os::raise_os_error(errno);
+    return fd;
+}
+
+sockaddr_un unix_address(const std::string& path) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.empty() || path.find('\0') != std::string::npos) throw ValueError("not the path of a socket");
+    if (path.size() >= sizeof address.sun_path) throw OSError("AF_UNIX path too long");
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    return address;
 }
 
 void put_big_endian(std::uint8_t* out, std::uint64_t value, int bytes) noexcept {
@@ -294,6 +346,129 @@ std::vector<Connection*> wait(const std::vector<Connection*>& object_list, std::
     return ready;
 }
 
+// close() closes the write end of a pipe, which wakes the threads in accept(): they poll its
+// read end too. Each of them holds the state, so the descriptors they use stay open until the
+// last returns.
+struct Listener::state {
+    std::string address;
+    std::string directory;  // the temporary one, if it was made for the address
+    descriptor socket;
+    descriptor closing;     // the pipe's read end
+    std::mutex mutex;
+    descriptor open;        // its write end; -1 once closed
+    dev_t device = 0;       // the file's, to remove no other
+    ino_t inode = 0;
+
+    ~state() { close(); }
+    [[nodiscard]] bool closed() {
+        const std::lock_guard lock(mutex);
+        return open.get() < 0;
+    }
+    void close() noexcept {
+        const std::lock_guard lock(mutex);
+        if (open.get() < 0) return;
+        open.reset();
+        // Another process may have removed the file, and be listening at a new one of its name.
+        struct stat info;
+        if (::lstat(address.c_str(), &info) == 0 && info.st_dev == device && info.st_ino == inode) ::unlink(address.c_str());
+        if (!directory.empty()) ::rmdir(directory.c_str());
+    }
+};
+
+Listener::Listener(std::optional<std::string> address, int backlog) : state_(std::make_shared<state>()) {
+    state& s = *state_;
+    if (!address) {
+        const char* const base = std::getenv("TMPDIR");
+        s.directory = std::string(base && *base ? base : "/tmp") + "/pymp-XXXXXX";
+        if (!::mkdtemp(s.directory.data())) {
+            s.directory.clear();
+            os::raise_os_error(errno);
+        }
+        address = s.directory + "/listener";
+    }
+    s.address = std::move(*address);
+    try {
+        const sockaddr_un name = unix_address(s.address);
+        s.socket.reset(unix_socket());
+        const int fd = s.socket.get();
+        // Not blocking: of several threads woken for one connection, the others wait again.
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+        const auto [read_end, write_end] = os::make_pipe();
+        s.closing.reset(read_end);
+        descriptor writing(write_end);
+        if (::bind(fd, reinterpret_cast<const sockaddr*>(&name), sizeof name) != 0) os::raise_os_error(errno);
+        struct stat info;
+        // The mode is set before anyone can connect, which is from listen() on.
+        if (::chmod(s.address.c_str(), 0600) != 0 || ::lstat(s.address.c_str(), &info) != 0 || ::listen(fd, backlog) != 0) {
+            const int err = errno;
+            ::unlink(s.address.c_str());
+            os::raise_os_error(err);
+        }
+        s.device = info.st_dev;
+        s.inode = info.st_ino;
+        s.open.reset(writing.release());
+    } catch (...) {
+        if (!s.directory.empty()) ::rmdir(s.directory.c_str());
+        throw;
+    }
+}
+
+Listener::Listener(Listener&& other) noexcept = default;
+Listener& Listener::operator=(Listener&& other) noexcept {
+    if (this != &other) {
+        close();
+        state_ = std::move(other.state_);
+    }
+    return *this;
+}
+Listener::~Listener() { close(); }
+
+Connection Listener::accept() {
+    const std::shared_ptr<state> s = state_;
+    for (;;) {
+        if (!s || s->closed()) throw OSError("listener is closed");
+        pollfd fds[2] = {{s->socket.get(), POLLIN, 0}, {s->closing.get(), POLLIN, 0}};
+        os::poll_until(fds, 2, std::nullopt);
+        if (fds[1].revents != 0) continue;  // closed
+#if defined(__APPLE__)
+        descriptor accepted(::accept(s->socket.get(), nullptr, nullptr));
+#else
+        descriptor accepted(::accept4(s->socket.get(), nullptr, nullptr, SOCK_CLOEXEC));
+#endif
+        if (accepted.get() < 0) {
+            // Another thread took it, or it went again before it was accepted.
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED) continue;
+            os::raise_os_error(errno);
+        }
+#if defined(__APPLE__)
+        ::fcntl(accepted.get(), F_SETFL, ::fcntl(accepted.get(), F_GETFL) & ~O_NONBLOCK);  // it is the listener's
+#endif
+        enlarge_buffers(accepted.get());
+        Connection connection(accepted.get());
+        accepted.release();
+        return connection;
+    }
+}
+
+void Listener::close() noexcept {
+    if (state_) state_->close();
+}
+
+const std::string& Listener::address() const noexcept { return state_->address; }
+
+Connection Client(const std::string& address) {
+    const sockaddr_un name = unix_address(address);
+    descriptor socket(unix_socket());
+    while (::connect(socket.get(), reinterpret_cast<const sockaddr*>(&name), sizeof name) != 0) {
+        if (errno == EISCONN) break;  // connected although interrupted
+        if (errno != EINTR) os::raise_os_error(errno);
+    }
+    enlarge_buffers(socket.get());
+    Connection connection(socket.get());
+    socket.release();
+    return connection;
+}
+
 } // namespace connection
 
 // A descriptor travels with a byte that says how many there are, and is answered by 'A'.
@@ -408,16 +583,11 @@ std::pair<connection::Connection, connection::Connection> Pipe(bool duplex) {
     int fds[2];
 #if defined(__APPLE__)
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) os::raise_os_error(errno);
-    // The default is 8 KiB, at which a large message takes a wakeup of each side for every
-    // 8 KiB. Linux's default is over 200 KiB.
-    const int buffer = 256 * 1024;
-    for (const int fd : fds) {
-        ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof buffer);
-        ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof buffer);
-    }
 #else
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) os::raise_os_error(errno);
 #endif
+    connection::enlarge_buffers(fds[0]);
+    connection::enlarge_buffers(fds[1]);
     return {Connection(fds[0]), Connection(fds[1])};
 }
 

@@ -3,13 +3,15 @@
 Python sends messages of many sizes to pyish, which sends them back, over a socket and with
 Python's own Connection; and broken streams, on which the two must raise the same. With --large,
 a message of more than 2 GiB too (it takes 4 GB of memory)."""
+import os
 import random
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 from multiprocessing import Pipe
-from multiprocessing.connection import Connection
+from multiprocessing.connection import Client, Connection, Listener
 
 
 def start(harness, mode, *more):
@@ -49,6 +51,50 @@ def pyish_errors(harness, data):
     return p.communicate()[0]
 
 
+def check_listeners(harness):
+    """Python's Client with pyish's Listener, the reverse, and what goes wrong. The failures."""
+    failures = []
+
+    def check(what, got, want):
+        if got != want:
+            failures.append(f"{what}\n  python: {want!r}\n  pyish:  {got!r}")
+
+    def pyish(mode, path):
+        return subprocess.run([harness, mode, path], capture_output=True, text=True, timeout=10).stdout.strip()
+
+    def python(call):
+        try:
+            call().close()
+            return "no exception"
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:
+        path = d + "/socket"
+        p = subprocess.Popen([harness, "listen", path], stdout=subprocess.PIPE, text=True)
+        check("listen", p.stdout.readline(), "listening\n")
+        check("mode", oct(os.stat(path).st_mode & 0o777), "0o600")
+        check("address in use", pyish("listen", path), python(lambda: Listener(path)))
+        for data in (b"one", bytes(1000000)):
+            with Client(path) as conn:
+                conn.send_bytes(data)
+                check("echo", conn.recv_bytes() == data, True)
+        p.wait(10)
+        check("the file afterwards", os.path.exists(path), False)
+        check("no file", pyish("connect", path), python(lambda: Client(path)))
+        with Listener(path) as listener:
+            p = subprocess.Popen([harness, "connect", path], stdout=subprocess.PIPE, text=True)
+            with listener.accept() as conn:
+                check("hello", conn.recv_bytes(), b"hello from pyish")
+                conn.send_bytes(b"hello from Python")
+            check("hello back", p.communicate(timeout=10)[0], "hello from Python\n")
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(path)
+        check("nobody listens", pyish("connect", path), python(lambda: Client(path)))
+        check("long path", pyish("listen", "/tmp/" + "x" * 200), python(lambda: Listener("/tmp/" + "x" * 200)))
+    return failures
+
+
 def main():
     harness = sys.argv[1]
     rng = random.Random(4)
@@ -84,6 +130,10 @@ def main():
         if want != got:
             failures += 1
             print(f"stream {data[:40]!r}\n  python: {want!r}\n  pyish:  {got!r}")
+
+    listeners = check_listeners(harness)
+    failures += len(listeners)
+    print("\n".join(listeners), end="\n" if listeners else "")
 
     if "--large" in sys.argv:
         size = (1 << 31) + 7

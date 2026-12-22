@@ -41,11 +41,12 @@ examples (which the tests compile, run and compare with the documents):
 | `io` (`open`, `print`, `input`, standard streams) | `<pyish.h>`, `pyish::core` | [docs/io.md](docs/io.md) |
 | `asyncio` (coroutines, tasks, `gather`, cancellation, timeouts; on kqueue or epoll) | `<pyish/asyncio.h>`, `pyish::asyncio` | [modules/asyncio](modules/asyncio/README.md) |
 | `collections` (`Counter`, `defaultdict`, `deque`, `OrderedDict`) | `<pyish/collections.h>`, `pyish::collections` | [modules/collections](modules/collections/README.md) |
+| `concurrent.futures` (`Future`) | `<pyish/concurrent/futures.h>`, `pyish::concurrent_futures` | [modules/concurrent_futures](modules/concurrent_futures/README.md) |
 | `httpx` (Python's HTTP client: `Client`, `AsyncClient`, on libcurl) | `<pyish/httpx.h>`, `pyish::httpx` | [modules/httpx](modules/httpx/README.md) |
 | `itertools` | `<itertools.h>`, `pyish::itertools` | [modules/itertools](modules/itertools/README.md) |
 | `json` | `<json.h>`, `pyish::json` | [modules/json](modules/json/README.md) |
 | `logging` (with `handlers` and `config.dictConfig`) | `<pyish/logging.h>`, `pyish::logging` | [modules/logging](modules/logging/README.md) |
-| `multiprocessing.connection` (`Pipe`, `Connection`, `wait`; `reduction`'s `send_handle`, `recv_handle`) | `<pyish/multiprocessing/connection.h>`, `pyish::connection` | [modules/connection](modules/connection/README.md) |
+| `multiprocessing.connection` (`Pipe`, `Connection`, `wait`, `Listener`, `Client`; `reduction`'s `send_handle`, `recv_handle`) | `<pyish/multiprocessing/connection.h>`, `pyish::connection` | [modules/connection](modules/connection/README.md) |
 | `multiprocessing.shared_memory` (`SharedMemory`) | `<pyish/multiprocessing/shared_memory.h>`, `pyish::shared_memory` | [modules/shared_memory](modules/shared_memory/README.md) |
 | `re` (Python's syntax and API, matched by PCRE2 with its JIT) | `<pyish/re.h>`, `pyish::re` | [modules/re](modules/re/README.md) |
 | `subprocess` (`Popen`) | `<pyish/subprocess.h>`, `pyish::subprocess` | [modules/subprocess](modules/subprocess/README.md) |
@@ -202,9 +203,9 @@ These options change that:
 | `PYISH_BUILD_BENCHMARKS` | on at the top level | Benchmarks. |
 
 The targets are `pyish::core` (`<pyish.h>`), `pyish::asyncio`, `pyish::collections`,
-`pyish::connection`, `pyish::httpx`, `pyish::itertools`, `pyish::json`, `pyish::logging`,
-`pyish::re`, `pyish::shared_memory`, `pyish::subprocess`, `pyish::time`, `pyish::unicodedata`,
-`pyish::urllib` and `pyish::zlib`.
+`pyish::concurrent_futures`, `pyish::connection`, `pyish::httpx`, `pyish::itertools`,
+`pyish::json`, `pyish::logging`, `pyish::re`, `pyish::shared_memory`, `pyish::subprocess`,
+`pyish::time`, `pyish::unicodedata`, `pyish::urllib` and `pyish::zlib`.
 
 ## Project Layout
 
