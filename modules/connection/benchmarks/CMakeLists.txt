@@ -1,0 +1,2 @@
+add_executable(connection_benchmarks connection.b.cpp)
+target_link_libraries(connection_benchmarks PRIVATE pyconnection)

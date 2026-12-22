@@ -261,6 +261,8 @@ flight (its pool is the bottleneck); pyish's is driven by curl's multi interface
   `Host`, where httpx puts it last.
 - Error messages for transport errors are curl's (`Failed to connect to 127.0.0.1 port 1 ...`),
   not those of Python's socket and ssl modules; the exception classes are httpx's.
+- `content()` is a `Bytes`, whose `to_string()` is Python's `str(content)`: the representation
+  (`b'...'`), not the bytes. The bytes themselves are `content().data()`.
 - `Response.text()` decodes UTF-8, ASCII, Latin-1 and Windows-1252; a `charset` pyish cannot
   decode falls back to UTF-8 (httpx would use Python's codec).
 - For international domain names, the IDNA checks leave out NFC normalization, the Bidi rule and

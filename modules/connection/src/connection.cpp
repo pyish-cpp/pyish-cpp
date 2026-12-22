@@ -1,0 +1,319 @@
+// Python's multiprocessing.connection (see the header), after CPython's
+// Lib/multiprocessing/connection.py: the same checks, messages and framing.
+//
+// A message is its length as a big-endian int32, then its bytes; one over 0x7fffffff bytes has
+// the length -1 and then the real one as a big-endian uint64.
+#include <pyish/multiprocessing/connection.h>
+
+#include <pyish/detail/os.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <mutex>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace pyish::multiprocessing {
+
+namespace os = pyish::detail::os;
+
+ProcessError::ProcessError(const std::string& msg) : Exception(msg.empty() ? "ProcessError" : msg) {}
+
+BufferTooShort::BufferTooShort(Bytes message)
+    : ProcessError("BufferTooShort: the message has " + std::to_string(message.size()) + " bytes"),
+      message_(std::make_shared<const Bytes>(std::move(message))) {}
+
+namespace connection {
+
+namespace {
+
+// Space for a message is taken whole up to this size, then as the data arrives, so that a
+// corrupt length does not ask for all of memory.
+constexpr std::size_t trusted_size = std::size_t{64} << 20;
+// The most one read or write asks for: macOS refuses more than INT_MAX.
+constexpr std::size_t max_transfer = std::size_t{1} << 30;
+
+ssize_t write_parts(int fd, bool is_socket, iovec* parts, int count) noexcept {
+#if !defined(__APPLE__)
+    if (is_socket) {
+        msghdr message{};
+        message.msg_iov = parts;
+        message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(count);
+        return ::sendmsg(fd, &message, MSG_NOSIGNAL);
+    }
+#else
+    static_cast<void>(is_socket);
+#endif
+    return os::write_nosigpipe(fd, parts, count);
+}
+
+// Reads size bytes, waiting for them. If the peer closes before the first, EOFError, as in
+// Python: also when that is between a message's length and its bytes.
+void read_all(int fd, std::uint8_t* out, std::size_t size) {
+    std::size_t done = 0;
+    while (done < size) {
+        const ssize_t n = ::read(fd, out + done, std::min(size - done, max_transfer));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            os::raise_os_error(errno);
+        }
+        if (n == 0) {
+            if (done == 0) throw EOFError();
+            throw OSError("got end of file during message");
+        }
+        done += static_cast<std::size_t>(n);
+    }
+}
+
+void put_big_endian(std::uint8_t* out, std::uint64_t value, int bytes) noexcept {
+    for (int i = bytes; i-- > 0; value >>= 8) out[i] = static_cast<std::uint8_t>(value);
+}
+
+std::uint64_t big_endian(const std::uint8_t* in, int bytes) noexcept {
+    std::uint64_t value = 0;
+    for (int i = 0; i < bytes; ++i) value = value << 8 | in[i];
+    return value;
+}
+
+} // namespace
+
+struct Connection::state {
+    int fd;
+    bool is_socket = false;
+    std::atomic<bool> readable;
+    std::atomic<bool> writable;
+    // The calls using fd, and closed_bit once close() was called. fd is closed by whichever
+    // comes last, so no call finds its descriptor closed, or reopened as something else.
+    static constexpr std::uint32_t closed_bit = 1u << 31;
+    std::atomic<std::uint32_t> uses{0};
+    std::mutex sending;
+    std::mutex receiving;
+
+    state(int handle, bool can_read, bool can_write) : fd(handle), readable(can_read), writable(can_write) {}
+    ~state() { close(); }
+
+    [[nodiscard]] bool closed() const noexcept { return (uses.load(std::memory_order_acquire) & closed_bit) != 0; }
+
+    void close() noexcept {
+        if (uses.fetch_or(closed_bit, std::memory_order_acq_rel) == 0) ::close(fd);
+    }
+
+    std::uint64_t receive_size();
+    [[noreturn]] void bad_message_length();
+    Bytes receive(std::uint64_t size);
+};
+
+// Keeps the descriptor open for the length of a call; an OSError if it is closed.
+class Connection::lease {
+public:
+    explicit lease(const Connection& connection) : state_(connection.state_.get()) {
+        std::uint32_t uses = state_ ? state_->uses.load(std::memory_order_relaxed) : state::closed_bit;
+        do {
+            if (uses & state::closed_bit) throw OSError("handle is closed");
+        } while (!state_->uses.compare_exchange_weak(uses, uses + 1, std::memory_order_acquire));
+    }
+    lease(lease&& other) noexcept : state_(std::exchange(other.state_, nullptr)) {}
+    lease& operator=(lease&&) = delete;
+    ~lease() {
+        if (state_ && state_->uses.fetch_sub(1, std::memory_order_acq_rel) == (state::closed_bit | 1)) ::close(state_->fd);
+    }
+
+    void check_readable() const {
+        if (!state_->readable.load(std::memory_order_relaxed)) throw OSError("connection is write-only");
+    }
+    void check_writable() const {
+        if (!state_->writable.load(std::memory_order_relaxed)) throw OSError("connection is read-only");
+    }
+
+private:
+    state* state_;
+};
+
+// The length of the next message.
+std::uint64_t Connection::state::receive_size() {
+    std::uint8_t header[8];
+    read_all(fd, header, 4);
+    const std::uint64_t size = big_endian(header, 4);
+    if (size <= 0x7fffffff) return size;
+    if (size != 0xffffffff) bad_message_length();
+    read_all(fd, header, 8);
+    return big_endian(header, 8);
+}
+
+// The rest of the stream cannot be made sense of: no more is read from it.
+void Connection::state::bad_message_length() {
+    if (writable.load(std::memory_order_relaxed)) {
+        readable.store(false, std::memory_order_relaxed);
+    } else {
+        close();
+    }
+    throw OSError("bad message length");
+}
+
+Bytes Connection::state::receive(std::uint64_t size) {
+    std::vector<std::uint8_t> data;
+    while (data.size() < size) {
+        const std::size_t have = data.size();
+        data.resize(static_cast<std::size_t>(std::min<std::uint64_t>(size, std::max(trusted_size, 2 * have))));
+        try {
+            read_all(fd, data.data() + have, data.size() - have);
+        } catch (const EOFError&) {
+            if (have == 0) throw;
+            throw OSError("got end of file during message");
+        }
+    }
+    return Bytes(std::move(data));
+}
+
+Connection::Connection(int handle, bool readable, bool writable) {
+    if (handle < 0) throw ValueError("invalid handle");
+    if (!readable && !writable) throw ValueError("at least one of `readable` and `writable` must be True");
+    struct stat info;
+    if (::fstat(handle, &info) != 0) os::raise_os_error(errno);
+    state_ = std::make_unique<state>(handle, readable, writable);
+    state_->is_socket = S_ISSOCK(info.st_mode);
+    os::set_cloexec(handle);
+    if (writable) os::prevent_sigpipe(handle);
+}
+
+Connection::Connection(Connection&& other) noexcept = default;
+Connection& Connection::operator=(Connection&& other) noexcept = default;
+Connection::~Connection() = default;
+
+void Connection::send_bytes(std::span<const std::byte> buf, std::int64_t offset, std::optional<std::int64_t> size) {
+    lease{*this}.check_writable();
+    const auto n = static_cast<std::int64_t>(buf.size());
+    if (offset < 0) throw ValueError("offset is negative");
+    if (n < offset) throw ValueError("buffer length < offset");
+    if (!size) {
+        size = n - offset;
+    } else if (*size < 0) {
+        throw ValueError("size is negative");
+    } else if (*size > n - offset) {
+        throw ValueError("buffer length < offset + size");
+    }
+
+    std::uint8_t header[12];
+    std::size_t header_size = 4;
+    if (*size > 0x7fffffff) {
+        put_big_endian(header, 0xffffffff, 4);
+        put_big_endian(header + 4, static_cast<std::uint64_t>(*size), 8);
+        header_size = 12;
+    } else {
+        put_big_endian(header, static_cast<std::uint64_t>(*size), 4);
+    }
+    const std::byte* data = buf.data() + offset;
+    auto left = static_cast<std::size_t>(*size);
+
+    const std::lock_guard lock(state_->sending);
+    const lease open(*this);  // after the lock: closed while waiting for it is closed
+    std::size_t header_sent = 0;
+    while (header_sent < header_size || left > 0) {
+        iovec parts[2];
+        int count = 0;
+        if (header_sent < header_size) parts[count++] = {header + header_sent, header_size - header_sent};
+        if (left > 0) parts[count++] = {const_cast<std::byte*>(data), std::min(left, max_transfer)};
+        const ssize_t written = write_parts(state_->fd, state_->is_socket, parts, count);
+        if (written < 0) {
+            if (errno == EINTR) continue;
+            os::raise_os_error(errno);
+        }
+        auto sent = static_cast<std::size_t>(written);
+        const std::size_t of_header = std::min(sent, header_size - header_sent);
+        header_sent += of_header;
+        sent -= of_header;
+        data += sent;
+        left -= sent;
+    }
+}
+
+Bytes Connection::recv_bytes(std::optional<std::int64_t> maxlength) {
+    lease{*this}.check_readable();
+    if (maxlength && *maxlength < 0) throw ValueError("negative maxlength");
+    const std::lock_guard lock(state_->receiving);
+    const lease open(*this);
+    open.check_readable();  // a bad length may have ended reading meanwhile
+    const std::uint64_t size = state_->receive_size();
+    if (maxlength && size > static_cast<std::uint64_t>(*maxlength)) state_->bad_message_length();
+    return state_->receive(size);
+}
+
+std::size_t Connection::recv_bytes_into(std::span<std::byte> buf, std::int64_t offset) {
+    lease{*this}.check_readable();
+    if (offset < 0) throw ValueError("negative offset");
+    if (static_cast<std::uint64_t>(offset) > buf.size()) throw ValueError("offset too large");
+    const std::lock_guard lock(state_->receiving);
+    const lease open(*this);
+    open.check_readable();
+    const std::uint64_t size = state_->receive_size();
+    const auto room = buf.subspan(static_cast<std::size_t>(offset));
+    if (size > room.size()) throw BufferTooShort(state_->receive(size));
+    read_all(state_->fd, reinterpret_cast<std::uint8_t*>(room.data()), static_cast<std::size_t>(size));
+    return static_cast<std::size_t>(size);
+}
+
+bool Connection::poll(std::optional<double> timeout) {
+    const lease open(*this);
+    open.check_readable();
+    pollfd fd{state_->fd, POLLIN, 0};
+    return os::poll_until(&fd, 1, os::deadline_after(timeout)) > 0;
+}
+
+int Connection::fileno() const {
+    if (closed()) throw OSError("handle is closed");
+    return state_->fd;
+}
+
+void Connection::close() {
+    if (state_) state_->close();
+}
+
+bool Connection::closed() const noexcept { return !state_ || state_->closed(); }
+bool Connection::readable() const noexcept { return state_ && state_->readable.load(std::memory_order_relaxed); }
+bool Connection::writable() const noexcept { return state_ && state_->writable.load(std::memory_order_relaxed); }
+
+std::vector<Connection*> wait(const std::vector<Connection*>& object_list, std::optional<double> timeout) {
+    std::vector<Connection::lease> open;
+    std::vector<pollfd> fds;
+    open.reserve(object_list.size());
+    fds.reserve(object_list.size());
+    for (const Connection* connection : object_list) {
+        open.emplace_back(*connection);
+        fds.push_back({connection->state_->fd, POLLIN, 0});
+    }
+    std::vector<Connection*> ready;
+    if (os::poll_until(fds.data(), fds.size(), os::deadline_after(timeout)) > 0) {
+        for (std::size_t i = 0; i < fds.size(); ++i) {
+            if (fds[i].revents != 0) ready.push_back(object_list[i]);
+        }
+    }
+    return ready;
+}
+
+} // namespace connection
+
+std::pair<connection::Connection, connection::Connection> Pipe(bool duplex) {
+    using connection::Connection;
+    if (!duplex) {
+        const auto [read_end, write_end] = os::make_pipe();
+        return {Connection(read_end, true, false), Connection(write_end, false, true)};
+    }
+    int fds[2];
+#if defined(__APPLE__)
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) os::raise_os_error(errno);
+    // The default is 8 KiB, at which a large message takes a wakeup of each side for every
+    // 8 KiB. Linux's default is over 200 KiB.
+    const int buffer = 256 * 1024;
+    for (const int fd : fds) {
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof buffer);
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof buffer);
+    }
+#else
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) os::raise_os_error(errno);
+#endif
+    return {Connection(fds[0]), Connection(fds[1])};
+}
+
+} // namespace pyish::multiprocessing

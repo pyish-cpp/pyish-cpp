@@ -8,6 +8,8 @@
 // every supported codec: '\r' and '\n' are never part of another character's bytes.
 #include <pyish.h>
 
+#include "pyish/detail/os.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -20,6 +22,9 @@ namespace pyish::io {
 
 namespace detail {
 
+using pyish::detail::os::quote;
+using pyish::detail::os::raise_os_error;
+
 namespace {
 
 constexpr std::size_t npos = static_cast<std::size_t>(-1);
@@ -27,58 +32,6 @@ constexpr std::size_t npos = static_cast<std::size_t>(-1);
 constexpr std::size_t default_buffer_size = 128 * 1024;
 
 enum class newline_mode { universal, untranslated, lf, cr, crlf };
-
-// A file name as Python's repr shows it in messages: single quotes unless it holds one.
-std::string quote(std::string_view name) {
-    const char q = name.find('\'') != std::string_view::npos && name.find('"') == std::string_view::npos ? '"' : '\'';
-    std::string out(1, q);
-    static const char hex[] = "0123456789abcdef";
-    for (const char ch : name) {
-        const auto c = static_cast<unsigned char>(ch);
-        if (ch == q || ch == '\\') {
-            out += '\\';
-            out += ch;
-        } else if (ch == '\n') {
-            out += "\\n";
-        } else if (ch == '\r') {
-            out += "\\r";
-        } else if (ch == '\t') {
-            out += "\\t";
-        } else if (c < 0x20 || c == 0x7F) {
-            out += "\\x";
-            out += hex[c >> 4];
-            out += hex[c & 15];
-        } else {
-            out += ch;
-        }
-    }
-    out += q;
-    return out;
-}
-
-// Raises the OSError subclass Python uses for err, with Python's message.
-[[noreturn]] void raise_os_error(int err, const std::string* filename = nullptr) {
-    std::string message = "[Errno " + std::to_string(err) + "] " + std::strerror(err);
-    if (filename) message += ": " + quote(*filename);
-    switch (err) {
-    case ENOENT: throw FileNotFoundError(message);
-    case EEXIST: throw FileExistsError(message);
-    case EACCES:
-    case EPERM: throw PermissionError(message);
-    case EISDIR: throw IsADirectoryError(message);
-    case ENOTDIR: throw NotADirectoryError(message);
-    case EAGAIN: throw BlockingIOError(message);
-    case EPIPE: throw BrokenPipeError(message);
-    case ECHILD: throw ChildProcessError(message);
-    case ECONNABORTED: throw ConnectionAbortedError(message);
-    case ECONNREFUSED: throw ConnectionRefusedError(message);
-    case ECONNRESET: throw ConnectionResetError(message);
-    case ESRCH: throw ProcessLookupError(message);
-    case ETIMEDOUT: throw TimeoutError(message);
-    case EINTR: throw InterruptedError(message);
-    default: throw OSError(message);
-    }
-}
 
 // The first byte >= 0x80 in [from, to) of p, or to.
 std::size_t first_high_byte(const char* p, std::size_t from, std::size_t to) noexcept {
@@ -124,6 +77,7 @@ struct file {
     bool plus = false;
     bool seekable = false;
     bool write_through = false;  // binary buffering=0
+    bool nosigpipe = false;      // see pyish/detail/os.h
     std::size_t buffer_size = default_buffer_size;
 
     // Read-ahead: bytes [rpos, rend) of rbuf have been read from the file but not consumed.
@@ -196,7 +150,8 @@ struct file {
 
     void write_all(const char* data, std::size_t size) {
         while (size > 0) {
-            const ssize_t n = ::write(fd, data, size);
+            const iovec part{const_cast<char*>(data), size};
+            const ssize_t n = nosigpipe ? pyish::detail::os::write_nosigpipe(fd, &part, 1) : ::write(fd, data, size);
             if (n < 0) {
                 if (errno == EINTR) continue;
                 raise_os_error(errno);
@@ -1188,3 +1143,9 @@ str input(const str& prompt) {
 }
 
 } // namespace pyish
+
+void pyish::detail::os::prevent_sigpipe(io::BufferedFile& file) noexcept {
+    auto& f = io::detail::file_access::of(file);
+    prevent_sigpipe(f.fd);
+    f.nosigpipe = true;
+}
