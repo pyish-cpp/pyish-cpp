@@ -144,6 +144,41 @@ timed out: /slow
 could not connect
 ```
 
+## Limiting the size of a response
+
+`max_response_bytes` is pyish's own; httpx has no such option. It is the largest body to accept,
+for a client, a request or a module function (`httpx::get(url, {.max_response_bytes = ...})`).
+A larger body raises `ResponseTooLarge` without being read to its end: from the headers if its
+`Content-Length` is over the limit, and otherwise when the bytes that have arrived pass it. So a
+server cannot make the client hold a body much larger than the limit, whatever it declares.
+
+<!-- example: examples/httpx_examples.cpp#response_limit -->
+```cpp
+httpx::Client client({.base_url = base, .max_response_bytes = 1000});
+print(client.get("/hello").content().size(), "bytes");
+try {
+    client.get("/hello", {.max_response_bytes = 10});  // this request's limit, not the client's
+} catch (const httpx::ResponseTooLarge& e) {
+    print("ResponseTooLarge:", e.what());
+}
+```
+
+<!-- output: examples/httpx_examples.cpp#response_limit -->
+```text
+29 bytes
+ResponseTooLarge: Response body is larger than max_response_bytes (10 bytes).
+```
+
+- The limit is on `content()`, so on the decompressed size: a small `gzip` body that expands past
+  the limit is stopped as it expands.
+- `ResponseTooLarge` is a `RequestError`, but not a `TransportError`, so it can be told from a
+  failure of the network or the server.
+- There is no limit unless one is set. A request's limit replaces its client's, and
+  `std::numeric_limits<std::size_t>::max()` lifts it for one request.
+- With redirects, each response on the way has the same limit.
+- The connection is closed, not reused. In HTTP/2 only the request's stream is reset, and the
+  connection's other requests carry on.
+
 ## Many requests at once
 
 `AsyncClient` has the same methods, returning coroutines (see [asyncio](../asyncio/README.md)):
@@ -253,6 +288,8 @@ flight (its pool is the bottleneck); pyish's is driven by curl's multi interface
 
 - Responses are read whole: there is no `stream()`, so `iter_bytes()` and `iter_lines()` work on
   the body already read, and there is no `iter_text()` or `iter_raw()`.
+- `max_response_bytes` and `ResponseTooLarge` are additions (see
+  [above](#limiting-the-size-of-a-response)); in httpx this takes `stream()` and `iter_bytes()`.
 - No multipart uploads (`files=`), no `DigestAuth` or custom `Auth` flows (`auth` is a
   `BasicAuth`), and no `mounts` or custom transports.
 - Cookies: a `Client` keeps the cookies servers set (in curl's cookie engine) and sends them back,

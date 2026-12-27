@@ -305,6 +305,7 @@ public:
 
     // Per-request settings the client attaches (httpx's request.extensions).
     std::optional<Timeout> timeout;
+    std::optional<std::size_t> max_response_bytes;  // pyish's own; see ClientArgs
 
 private:
     friend class Client;
@@ -422,6 +423,8 @@ PYISH_HTTPX_ERROR(LocalProtocolError, ProtocolError)
 PYISH_HTTPX_ERROR(RemoteProtocolError, ProtocolError)
 PYISH_HTTPX_ERROR(DecodingError, RequestError)
 PYISH_HTTPX_ERROR(TooManyRedirects, RequestError)
+// Not in httpx: the body is larger than max_response_bytes. Not a TransportError.
+PYISH_HTTPX_ERROR(ResponseTooLarge, RequestError)
 
 #undef PYISH_HTTPX_ERROR
 
@@ -473,10 +476,14 @@ struct ClientArgs {
     EventHooks event_hooks;
     URL base_url;
     str default_encoding = str("utf-8");
+    // Not in httpx: the largest response body to accept, in bytes of content() (so after
+    // decompression). A larger one raises ResponseTooLarge as soon as that is known, from its
+    // Content-Length or while it arrives, and the rest is not read. Unset is no limit.
+    std::optional<std::size_t> max_response_bytes;
 };
 
 // client.request(...) and client.get(...)'s keyword arguments, in httpx's order.
-// An unset follow_redirects, timeout or auth uses the client's.
+// An unset follow_redirects, timeout, auth or max_response_bytes uses the client's.
 struct RequestOptions {
     std::optional<Content> content;
     Dict data;
@@ -487,6 +494,7 @@ struct RequestOptions {
     std::optional<BasicAuth> auth;
     std::optional<bool> follow_redirects;
     std::optional<Timeout> timeout;
+    std::optional<std::size_t> max_response_bytes;  // pyish's own; see ClientArgs
 };
 
 // send(request, ...)'s keyword arguments.
@@ -530,6 +538,7 @@ public:
     Timeout& timeout();
     bool& follow_redirects();
     int& max_redirects();
+    std::optional<std::size_t>& max_response_bytes();
     std::optional<BasicAuth>& auth();
     EventHooks& event_hooks();
 
@@ -569,6 +578,7 @@ public:
     const URL& base_url() const;
     Timeout& timeout();
     bool& follow_redirects();
+    std::optional<std::size_t>& max_response_bytes();
     EventHooks& event_hooks();
 
 private:
@@ -593,6 +603,7 @@ struct Options {
     bool follow_redirects = false;
     std::variant<bool, str> verify = true;
     bool trust_env = true;
+    std::optional<std::size_t> max_response_bytes;  // pyish's own; see ClientArgs
 };
 
 Response request(const str& method, const URL& url, const Options& options = {});

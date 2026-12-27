@@ -35,6 +35,7 @@ enum class error_kind {
     local_protocol,
     remote_protocol,
     decoding,
+    too_large,
     transport,
     cancelled,
 };
@@ -48,6 +49,7 @@ struct TransferSettings {
     std::optional<str> proxy;
     bool trust_env = true;
     Timeout timeout;
+    std::optional<std::size_t> max_response_bytes;  // of the decoded body
     Seconds keepalive_expiry = 5.0;
     bool cookies = false;  // the engine's cookie jar is used
 };
