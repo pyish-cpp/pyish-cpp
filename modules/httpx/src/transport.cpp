@@ -10,6 +10,7 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
@@ -45,6 +46,7 @@ struct Transfer::state {
     clock::time_point last_activity;
     std::size_t body_sent = 0;
     bool in_body = false;
+    bool too_large = false;  // stopped by max_response_bytes
     Loop::Timer timer;
     std::shared_ptr<Transfer> self;  // keeps the transfer alive while curl has it
 };
@@ -61,6 +63,7 @@ struct Engine::impl {
     std::vector<CURL*> idle;
     Loop::Timer curl_timer;
     std::unordered_set<Transfer*> active;
+    std::vector<Transfer*> to_stop;  // HTTP/2 transfers over their limit; see too_large
     bool closed = false;
 
     impl(Engine* o, Loop* l, const EngineConfig& c) : owner(o), loop(l), config(c) {
@@ -127,6 +130,7 @@ struct Engine::impl {
         const int flags = (events & Loop::READ ? CURL_CSELECT_IN : 0) | (events & Loop::WRITE ? CURL_CSELECT_OUT : 0);
         int running = 0;
         curl_multi_socket_action(multi, s, flags, &running);
+        if (!to_stop.empty()) stop_too_large();
         check_done();
     }
 
@@ -138,7 +142,9 @@ struct Engine::impl {
             curl_easy_getinfo(m->easy_handle, CURLINFO_PRIVATE, &t);
             const CURLcode rc = m->data.result;
             curl_multi_remove_handle(multi, m->easy_handle);
-            if (rc == CURLE_OK) {
+            if (t->internal->too_large) {
+                finish_too_large(*t);
+            } else if (rc == CURLE_OK) {
                 long code = 0;
                 curl_easy_getinfo(m->easy_handle, CURLINFO_RESPONSE_CODE, &code);
                 t->status = static_cast<int>(code);
@@ -151,6 +157,33 @@ struct Engine::impl {
                 finish(*t, map_error(rc, t->internal->current), detail);
             }
         }
+    }
+
+    // From a curl callback: the body is over the limit. Returns what the callback should.
+    // Failing the callback makes curl stop there and close the connection, which is right for
+    // HTTP/1; in HTTP/2 that would fail every request on the connection. There the callback
+    // succeeds, dropping the data, and the transfer is removed (resetting its stream) as soon
+    // as curl has returned.
+    static size_t too_large(Transfer& t, size_t len) {
+        const bool first = !t.internal->too_large;
+        t.internal->too_large = true;
+        if (t.http_version.rfind("HTTP/1", 0) == 0) return 0;
+        if (first) t.internal->engine->to_stop.push_back(&t);
+        return len;
+    }
+
+    void stop_too_large() {
+        for (Transfer* t : std::exchange(to_stop, {})) {
+            if (!active.count(t) || !t->internal->too_large) continue;  // finished meanwhile
+            curl_multi_remove_handle(multi, t->internal->easy);
+            finish_too_large(*t);
+        }
+    }
+
+    void finish_too_large(Transfer& t) {
+        t.content = std::string();
+        finish(t, error_kind::too_large, "Response body is larger than max_response_bytes (" +
+               std::to_string(*t.settings.max_response_bytes) + " bytes).");
     }
 
     static error_kind map_error(CURLcode rc, phase p) {
@@ -281,6 +314,24 @@ struct Engine::impl {
 
     // ——— curl's easy callbacks ———
 
+    // Whether the headers just received announce a body over the limit. A compressed body's
+    // length says nothing certain about its decoded size, so write_cb alone judges those.
+    static bool declares_too_much(const Transfer& t) {
+        if (!t.settings.max_response_bytes || t.method == "HEAD") return false;
+        long code = 0;
+        curl_easy_getinfo(t.internal->easy, CURLINFO_RESPONSE_CODE, &code);
+        if (code < 200 || code == 204 || code == 304) return false;  // no body, whatever they say
+        const std::string* length = nullptr;
+        for (const auto& [name, value] : t.headers) {
+            if (curl_strequal(name.c_str(), "content-encoding") || curl_strequal(name.c_str(), "transfer-encoding")) return false;
+            if (curl_strequal(name.c_str(), "content-length")) length = &value;
+        }
+        if (!length) return false;
+        std::size_t n = 0;
+        const auto [end, ec] = std::from_chars(length->data(), length->data() + length->size(), n);
+        return ec == std::errc::result_out_of_range || (ec == std::errc() && n > *t.settings.max_response_bytes);
+    }
+
     static size_t header_cb(char* buffer, size_t size, size_t n, void* userdata) {
         auto* t = static_cast<Transfer*>(userdata);
         const size_t len = size * n;
@@ -303,7 +354,9 @@ struct Engine::impl {
             }
             return len;
         }
-        if (line.empty()) return len;
+        if (line.empty()) {
+            return declares_too_much(*t) ? too_large(*t, len) : len;
+        }
         if ((line[0] == ' ' || line[0] == '\t') && !t->headers.empty()) {
             std::size_t a = line.find_first_not_of(" \t");
             if (a != std::string_view::npos) t->headers.back().second += " " + std::string(line.substr(a));
@@ -323,6 +376,8 @@ struct Engine::impl {
         const size_t len = size * n;
         t->internal->last_activity = clock::now();
         t->internal->in_body = true;
+        const auto& limit = t->settings.max_response_bytes;
+        if (limit && (t->internal->too_large || len > *limit - t->content.size())) return too_large(*t, len);
         t->content.append(buffer, len);
         return len;
     }

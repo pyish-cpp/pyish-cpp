@@ -17,9 +17,20 @@ Endpoints:
   /link                    a Link header
   /close                   closes the connection without answering
   /json                    a small JSON document
+  /chunked/<n>             n bytes of b"x", chunked (no Content-Length)
+  /flood                   up to 256 MB, chunked, until the client hangs up
+  /flooded                 how many bytes the last /flood sent before that
+  /declare/<n>             only headers, with Content-Length: n, then waits 3 s
+  /gzip-zeros/<n>          n zero bytes, gzip-encoded
+  /not-modified            304 with Content-Length: 1000000 (and no body, as 304s have none)
+  /big-redirect/<n>        302 to /redirect/0 with an n-byte body
+  /client-port             the client's port, which tells connections apart
+
+HTTP/2 without TLS (prior knowledge) is only what the max_response_bytes test needs: see http2().
 """
 import gzip
 import json
+import socket
 import socketserver
 import sys
 import threading
@@ -30,6 +41,7 @@ from urllib.parse import parse_qs, urlsplit
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    flooded = None  # bytes; None while a flood is running
 
     def log_message(self, *args):
         pass
@@ -49,6 +61,69 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def handle(self):
+        if self.connection.recv(3, socket.MSG_PEEK) == b"PRI":
+            self.http2()
+        else:
+            super().handle()
+
+    def http2(self):
+        """Does not read what is asked for, only counts requests on the connection. The first is
+        answered "1". The next four are answered together: the second of them with 5000 bytes
+        and the third with Content-Length: 5000 and no body, neither ever finished, and then,
+        0.1 s later, the first and the fourth with "ok". Later requests get their number and how
+        many streams the client has reset."""
+        def frame(kind, flags, stream, payload=b""):
+            self.wfile.write(len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload)
+
+        def answer(stream, body):
+            frame(1, 4, stream, b"\x88")  # HEADERS, ":status: 200"
+            frame(0, 1, stream, body)     # DATA, the last
+
+        self.rfile.read(24)  # the preface
+        frame(4, 0, 0)       # SETTINGS
+        streams, resets = [], set()
+        while len(head := self.rfile.read(9)) == 9:
+            kind, flags, stream = head[3], head[4], int.from_bytes(head[5:9], "big")
+            self.rfile.read(int.from_bytes(head[:3], "big"))
+            if kind == 4 and not flags & 1:
+                frame(4, 1, 0)
+            elif kind == 1:
+                streams.append(stream)
+                if len(streams) == 1:
+                    answer(stream, b"1")
+                elif len(streams) > 5:
+                    answer(stream, b"%d, %d reset" % (len(streams), len(resets)))
+                elif len(streams) == 5:
+                    frame(1, 4, streams[2], b"\x88")
+                    frame(0, 0, streams[2], b"x" * 5000)
+                    frame(1, 4, streams[3], b"\x88\x0f\x0d\x045000")  # and content-length
+                    time.sleep(0.1)
+                    answer(streams[1], b"ok")
+                    answer(streams[4], b"ok")
+            elif kind == 3:
+                resets.add(stream)
+
+    def chunk(self, data):
+        self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+
+    def start_chunked(self):
+        self.send_response(200)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+    def flood(self):
+        Handler.flooded = None
+        sent, block = 0, b"x" * 65536
+        try:
+            self.start_chunked()
+            while sent < 256 << 20:
+                self.chunk(block)
+                sent += len(block)
+            self.wfile.write(b"0\r\n\r\n")
+        finally:
+            Handler.flooded = sent
 
     def handle_any(self):
         parts = urlsplit(self.path)
@@ -106,6 +181,37 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.shutdown(2)
         elif path == "/json":
             self.send(200, b'{"a": [1, 2.5, "x"], "b": null, "c": true}', [("Content-Type", "application/json")])
+        elif path.startswith("/chunked/"):
+            self.start_chunked()
+            n = int(path.split("/")[2])
+            while n:
+                self.chunk(b"x" * min(n, 1000))
+                n -= min(n, 1000)
+            self.wfile.write(b"0\r\n\r\n")
+        elif path == "/flood":
+            self.flood()
+        elif path == "/flooded":
+            for _ in range(200):
+                if Handler.flooded is not None:
+                    break
+                time.sleep(0.01)
+            self.send(200, str(Handler.flooded).encode())
+        elif path.startswith("/declare/"):
+            self.send_response(200)
+            self.send_header("Content-Length", path.split("/")[2])
+            self.end_headers()
+            self.close_connection = True
+            time.sleep(3)
+        elif path.startswith("/gzip-zeros/"):
+            self.send(200, gzip.compress(bytes(int(path.split("/")[2]))), [("Content-Encoding", "gzip")])
+        elif path == "/not-modified":
+            self.send_response(304)
+            self.send_header("Content-Length", "1000000")
+            self.end_headers()
+        elif path.startswith("/big-redirect/"):
+            self.send(302, b"x" * int(path.split("/")[2]), [("Location", "/redirect/0")])
+        elif path == "/client-port":
+            self.send(200, str(self.client_address[1]).encode())
         else:
             self.send(404, b"not found")
 

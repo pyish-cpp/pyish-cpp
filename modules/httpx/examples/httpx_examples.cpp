@@ -90,6 +90,18 @@ void errors() {
     // [end]
 }
 
+void response_limit() {
+    // [example: response_limit]
+    httpx::Client client({.base_url = base, .max_response_bytes = 1000});
+    print(client.get("/hello").content().size(), "bytes");
+    try {
+        client.get("/hello", {.max_response_bytes = 10});  // this request's limit, not the client's
+    } catch (const httpx::ResponseTooLarge& e) {
+        print("ResponseTooLarge:", e.what());
+    }
+    // [end]
+}
+
 // [example: async]
 asyncio::Coroutine<std::size_t> fetch_all(httpx::AsyncClient& client, int n) {
     std::vector<asyncio::Coroutine<httpx::Response>> calls;
@@ -244,6 +256,7 @@ int main() {
     section("sending", sending);
     section("redirects", redirects);
     section("errors", errors);
+    section("response_limit", response_limit);
     section("concurrency", concurrency);
     section("models", models);
     return 0;

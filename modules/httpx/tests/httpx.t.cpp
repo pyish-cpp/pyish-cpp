@@ -364,6 +364,106 @@ TEST(HttpxClient, AuthAndHooks) {
     EXPECT_EQ(echo_header(echo, "Authorization"), "Basic YTpi");
 }
 
+TEST(HttpxClient, MaxResponseBytes) {
+    httpx::Client client({.max_response_bytes = 1000});
+    auto get = [&](const std::string& path) { return client.get(server().url(path)).content().size(); };
+    // The limit itself is allowed, one more byte is not: declared, chunked and compressed.
+    EXPECT_EQ(get("/bytes/1000"), 1000u);
+    EXPECT_THROW(get("/bytes/1001"), httpx::ResponseTooLarge);
+    EXPECT_EQ(get("/chunked/1000"), 1000u);
+    EXPECT_THROW(get("/chunked/1001"), httpx::ResponseTooLarge);
+    EXPECT_EQ(get("/gzip-zeros/1000"), 1000u);
+    EXPECT_THROW(get("/gzip-zeros/1001"), httpx::ResponseTooLarge);
+    EXPECT_THROW(get("/gzip-zeros/50000000"), httpx::ResponseTooLarge);
+
+    // Lengths of bodies that are not sent do not count.
+    EXPECT_EQ(client.head(server().url("/bytes/5000")).headers()[str("content-length")], str("5000"));
+    EXPECT_EQ(client.get(server().url("/not-modified")).status_code(), 304);
+
+    // A request's limit replaces the client's; the client's can be changed.
+    EXPECT_EQ(client.get(server().url("/bytes/5000"), {.max_response_bytes = 5000}).content().size(), 5000u);
+    EXPECT_THROW(client.get(server().url("/bytes/11"), {.max_response_bytes = 10}), httpx::ResponseTooLarge);
+    EXPECT_EQ(client.get(server().url("/bytes/0"), {.max_response_bytes = 0}).content().size(), 0u);
+    EXPECT_THROW(client.get(server().url("/chunked/1"), {.max_response_bytes = 0}), httpx::ResponseTooLarge);
+    // A gzip file is longer than the few bytes in it; the decoded size is what counts.
+    EXPECT_EQ(client.get(server().url("/gzip-zeros/3"), {.max_response_bytes = 3}).content().size(), 3u);
+    EXPECT_THROW(client.send(httpx::Request("GET", server().url("/bytes/1001"))), httpx::ResponseTooLarge);
+    EXPECT_THROW(client.send(client.build_request("GET", server().url("/bytes/11"), {.max_response_bytes = 10})),
+                 httpx::ResponseTooLarge);
+    client.max_response_bytes() = std::nullopt;
+    EXPECT_EQ(get("/bytes/5000"), 5000u);
+    EXPECT_THROW(httpx::get(server().url("/bytes/11"), {.max_response_bytes = 10}), httpx::ResponseTooLarge);
+    EXPECT_EQ(httpx::get(server().url("/bytes/11")).content().size(), 11u);
+}
+
+TEST(HttpxClient, ResponseTooLargeIsNotATransportError) {
+    httpx::Client client({.max_response_bytes = 1000});
+    try {
+        client.post(server().url("/bytes/1001"), {.json = Dict{{"a", 1}}});
+        FAIL();
+    } catch (const httpx::TransportError&) {
+        FAIL();
+    } catch (const httpx::RequestError& e) {
+        EXPECT_NE(dynamic_cast<const httpx::ResponseTooLarge*>(&e), nullptr);
+        EXPECT_STREQ(e.what(), "Response body is larger than max_response_bytes (1000 bytes).");
+        EXPECT_EQ(e.request().url, httpx::URL(server().url("/bytes/1001")));
+    }
+}
+
+TEST(HttpxClient, MaxResponseBytesStopsTheTransfer) {
+    httpx::Client client({.max_response_bytes = 100000});
+    // Raised from the headers: this server sends no body, and answers nothing more for 3 s.
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(client.get(server().url("/declare/100001")), httpx::ResponseTooLarge);
+    EXPECT_THROW(client.get(server().url("/declare/99999999999999999999999")), httpx::ResponseTooLarge);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+    // The server of an endless body is hung up on, after what the socket buffers held.
+    EXPECT_THROW(client.get(server().url("/flood")), httpx::ResponseTooLarge);
+    EXPECT_LT(std::stoul(client.get(server().url("/flooded")).text().utf8()), 32u << 20);
+}
+
+TEST(HttpxClient, MaxResponseBytesAndConnections) {
+    httpx::Client client({.max_response_bytes = 1000});
+    auto port = [&] { return client.get(server().url("/client-port")).text().utf8(); };
+    const std::string first = port();
+    EXPECT_EQ(port(), first);  // kept alive
+    for (const char* path : {"/bytes/200000", "/chunked/200000", "/gzip-zeros/5000000"}) {
+        const std::string before = port();
+        EXPECT_THROW(client.get(server().url(path)), httpx::ResponseTooLarge);
+        const std::string after = port();  // a whole, right answer, on a new connection
+        EXPECT_NE(after, before) << path;
+        EXPECT_EQ(port(), after);
+    }
+}
+
+TEST(HttpxClient, MaxResponseBytesAndRedirects) {
+    httpx::Client client({.follow_redirects = true, .max_response_bytes = 1000});
+    EXPECT_EQ(client.get(server().url("/big-redirect/1000")).text(), str("done"));
+    EXPECT_THROW(client.get(server().url("/big-redirect/1001")), httpx::ResponseTooLarge);
+    // The request's limit goes with it to where it is redirected.
+    EXPECT_THROW(client.get(server().url("/redirect-to?url=/bytes/11"), {.max_response_bytes = 10}), httpx::ResponseTooLarge);
+}
+
+TEST(HttpxClient, MaxResponseBytesAmongThreads) {
+    httpx::Client client({.max_response_bytes = 1000});
+    std::atomic<int> right{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 8; ++i) {
+        threads.emplace_back([&, i] {
+            for (int k = 0; k < 20; ++k) {
+                const bool big = (i + k) % 2 == 0;
+                try {
+                    right += client.get(server().url(big ? "/chunked/50000" : "/chunked/900")).content().size() == 900 && !big;
+                } catch (const httpx::ResponseTooLarge&) {
+                    right += big;
+                }
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    EXPECT_EQ(right.load(), 8 * 20);
+}
+
 TEST(HttpxClient, ThreadsShareAClient) {
     httpx::Client client;
     std::atomic<int> ok{0};
@@ -432,6 +532,49 @@ asyncio::Coroutine<std::string> async_errors() {
 
 TEST(HttpxAsync, ErrorsCancellationAndRedirects) {
     EXPECT_EQ(asyncio::run(async_errors()), "timeout connect cancelled {\"x\":1}");
+}
+
+asyncio::Coroutine<std::string> async_max_response_bytes() {
+    httpx::AsyncClient client({.max_response_bytes = 1000});
+    std::string out;
+    for (const char* path : {"/bytes/1001", "/chunked/1001", "/gzip-zeros/1001"}) {
+        try {
+            co_await client.get(server().url(path));
+        } catch (const httpx::ResponseTooLarge&) {
+            out += "large ";
+        }
+    }
+    httpx::Response r = co_await client.get(server().url("/chunked/1001"), {.max_response_bytes = 1001});
+    co_return out + std::to_string(r.content().size());
+}
+
+TEST(HttpxAsync, MaxResponseBytes) {
+    EXPECT_EQ(asyncio::run(async_max_response_bytes()), "large large large 1001");
+}
+
+// Over the limit in HTTP/2: only that request's stream is reset; the others on the connection,
+// and later ones, are unharmed. The server is http2() in tests/server.py.
+asyncio::Coroutine<std::string> http2_max_response_bytes() {
+    httpx::AsyncClient client({.http1 = false, .http2 = true, .timeout = httpx::Timeout(3.0), .max_response_bytes = 1000});
+    auto get = [&]() -> asyncio::Coroutine<std::string> {
+        try {
+            httpx::Response r = co_await client.get(server().url("/"));
+            co_return r.http_version().utf8() + " " + r.text().utf8();
+        } catch (const httpx::ResponseTooLarge&) {
+            co_return "large";
+        } catch (const std::exception& e) {
+            co_return e.what();
+        }
+    };
+    std::string out = co_await get();
+    std::vector<asyncio::Coroutine<std::string>> calls;
+    for (int i = 0; i < 4; ++i) calls.push_back(get());
+    for (const std::string& s : co_await asyncio::gather(std::move(calls))) out += ", " + s;
+    co_return out + ", " + co_await get();
+}
+
+TEST(HttpxAsync, MaxResponseBytesInHttp2) {
+    EXPECT_EQ(asyncio::run(http2_max_response_bytes()), "HTTP/2 1, HTTP/2 ok, large, large, HTTP/2 ok, HTTP/2 6, 2 reset");
 }
 
 } // namespace

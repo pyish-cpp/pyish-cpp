@@ -89,6 +89,7 @@ bool is_https_redirect(const URL& url, const URL& location) {
     case error_kind::local_protocol: throw LocalProtocolError(m, &request);
     case error_kind::remote_protocol: throw RemoteProtocolError(m, &request);
     case error_kind::decoding: throw DecodingError(m, &request);
+    case error_kind::too_large: throw ResponseTooLarge(m, &request);
     case error_kind::cancelled: throw RuntimeError("Cannot send a request, as the client has been closed.");
     default: throw TransportError(m, &request);
     }
@@ -186,6 +187,7 @@ struct ClientCore {
     Timeout timeout;
     bool follow_redirects = false;
     int max_redirects = 20;
+    std::optional<std::size_t> max_response_bytes;
     EventHooks hooks;
     URL base_url;
     std::string default_encoding = "utf-8";
@@ -200,7 +202,8 @@ struct ClientCore {
 
     explicit ClientCore(const ClientArgs& a, bool cookie_jar = true)
         : auth(a.auth), params(a.params), cookies(a.cookies), timeout(a.timeout),
-          follow_redirects(a.follow_redirects), max_redirects(a.max_redirects), hooks(a.event_hooks),
+          follow_redirects(a.follow_redirects), max_redirects(a.max_redirects),
+          max_response_bytes(a.max_response_bytes), hooks(a.event_hooks),
           default_encoding(a.default_encoding.utf8_ref()), own_cookie_jar(cookie_jar) {
         set_headers(a.headers);
         set_base_url(a.base_url);
@@ -253,6 +256,7 @@ struct ClientCore {
         args.json = o.json;
         Request request(method, merge_url(url), args);
         request.timeout = o.timeout ? *o.timeout : timeout;
+        request.max_response_bytes = o.max_response_bytes ? o.max_response_bytes : max_response_bytes;
         return request;
     }
 
@@ -299,6 +303,7 @@ struct ClientCore {
         t->body = std::string(request.body());
         t->settings = settings;
         t->settings.timeout = request.timeout ? *request.timeout : timeout;
+        t->settings.max_response_bytes = request.max_response_bytes ? request.max_response_bytes : max_response_bytes;
         return t;
     }
 
@@ -357,6 +362,7 @@ struct ClientCore {
         next.url = url;
         next.headers = std::move(h);
         next.timeout = request.timeout;
+        next.max_response_bytes = request.max_response_bytes;
         if (!to_get) next.content_ = request.content();
         return next;
     }
@@ -517,6 +523,7 @@ void Client::set_base_url(const URL& url) { core_->set_base_url(url); }
 Timeout& Client::timeout() { return core_->timeout; }
 bool& Client::follow_redirects() { return core_->follow_redirects; }
 int& Client::max_redirects() { return core_->max_redirects; }
+std::optional<std::size_t>& Client::max_response_bytes() { return core_->max_response_bytes; }
 std::optional<BasicAuth>& Client::auth() { return core_->auth; }
 EventHooks& Client::event_hooks() { return core_->hooks; }
 
@@ -561,6 +568,7 @@ QueryParams& AsyncClient::params() { return core_->params; }
 const URL& AsyncClient::base_url() const { return core_->base_url; }
 Timeout& AsyncClient::timeout() { return core_->timeout; }
 bool& AsyncClient::follow_redirects() { return core_->follow_redirects; }
+std::optional<std::size_t>& AsyncClient::max_response_bytes() { return core_->max_response_bytes; }
 EventHooks& AsyncClient::event_hooks() { return core_->hooks; }
 
 // ——— Module-level functions ———
@@ -572,6 +580,7 @@ Response request(const str& method, const URL& url, const Options& o) {
     args.verify = o.verify;
     args.timeout = o.timeout;
     args.trust_env = o.trust_env;
+    args.max_response_bytes = o.max_response_bytes;
     ClientCore core(args, false);
     core.sync = shared_driver();
     RequestOptions ro;
